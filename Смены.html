@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Смены</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--tx:var(--tg-theme-text-color,#111);--hint:var(--tg-theme-hint-color,#8a8a8e);--btn:var(--tg-theme-button-color,#2481cc);--btx:var(--tg-theme-button-text-color,#fff);--card:var(--tg-theme-secondary-bg-color,#f1f1f4)}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;padding:16px;min-height:100vh}
+h1{font-size:20px;text-align:center;margin:4px 0 16px}
+.home{display:flex;flex-direction:column;justify-content:center;gap:14px;min-height:80vh}
+button{font:inherit;border:0;border-radius:14px;padding:15px;background:var(--btn);color:var(--btx);width:100%;cursor:pointer}
+button.big{padding:26px;font-size:20px;font-weight:600}
+button.sec{background:var(--card);color:var(--tx)}
+button:disabled{opacity:.4}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px}
+.card b{display:block}.hint{color:var(--hint);font-size:14px}
+.row{display:flex;justify-content:space-between;gap:8px}
+.bubble{background:var(--card);border-radius:16px 16px 16px 4px;padding:14px;white-space:pre-wrap;margin:10px 0 16px}
+input,textarea{width:100%;font:inherit;border:1px solid var(--card);background:var(--card);color:var(--tx);border-radius:12px;padding:12px;margin:4px 0 12px;outline:0}
+label{font-size:14px;color:var(--hint)}
+.back{background:none;color:var(--btn);width:auto;padding:4px 0;margin-bottom:8px}
+.timer{font-size:40px;font-weight:700;text-align:center;margin:14px 0;font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--hint);margin:8px 2px 14px}
+.stack>*+*{margin-top:10px}
+.tabs{display:flex;justify-content:space-between;margin-bottom:8px}
+.tabs button{width:auto;padding:7px 14px;font-size:14px;border-radius:20px;background:var(--card);color:var(--hint)}
+.tabs button.on{background:var(--btn);color:var(--btx)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.stats .card{text-align:center;margin:0;padding:12px 4px}
+.stats b{font-size:18px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+/* ===== Telegram ===== */
+const tg = window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+const uid = tg?.initDataUnsafe?.user?.id ? 'tg' + tg.initDataUnsafe.user.id
+  : (sessionStorage.uid = sessionStorage.uid || 'u' + Math.random().toString(36).slice(2, 7));
+
+/* ===== Хранилище =====
+   ДЕМО: localStorage (общее для вкладок одного браузера).
+   Для реальной работы замените load()/save() на запросы к вашему серверу (API/Firebase/Supabase). */
+const KEY = 'shifts_db';
+const load = () => JSON.parse(localStorage.getItem(KEY) || '{"orders":[],"bal":{}}');
+const save = d => localStorage.setItem(KEY, JSON.stringify(d));
+
+/* ===== Состояние экрана ===== */
+let v = { p: 'home', id: null }, draft = {}, checked = false;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const go = (p, id = null) => { v = { p, id }; render(); };
+const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), f = n => String(n).padStart(2, '0'); return f(s / 3600 | 0) + ':' + f(s % 3600 / 60 | 0) + ':' + f(s % 60); };
+const timer = t => `<div class="timer" data-t="${t}">${clock(Date.now() - t)}</div>`;
+const back = to => `<button class="back" onclick="go('${to}')">← Назад</button>`;
+const mine = o => o.workers.find(w => w.id === uid);
+const myActive = d => d.orders.find(o => o.status !== 'done' && mine(o));
+const tabs = on => `<div class="tabs"><button class="${on === 'w-list' ? 'on' : ''}" onclick="go('w-list')">Заявки</button><button class="${on === 'w-stats' ? 'on' : ''}" onclick="go('w-stats')">Статистика</button></div>`;
+
+/* ===== Экраны ===== */
+function render() {
+  const d = load(), a = $('#app'); let h = '';
+  const P = {
+    home() {
+      const my = d.orders.some(o => o.owner === uid);
+      return `<div class="home"><h1>Выберите роль</h1>
+        <button class="big" onclick="go('w-list')">Рабочий</button>
+        <button class="big" onclick="go('c-form')">Заказчик</button>
+        ${my ? `<button class="sec" onclick="go('c-list')">Твои смены</button>` : ''}</div>`;
+    },
+    /* ---------- РАБОЧИЙ ---------- */
+    'w-list'() {
+      const list = d.orders.filter(o => o.status === 'open' && !mine(o));
+      const act = myActive(d);
+      return back('home') + tabs('w-list') + `<h1>Заявки</h1>
+        <div class="hint" style="text-align:center;margin-bottom:12px">Баланс: ${d.bal[uid] || 0} ₽</div>
+        ${act ? `<button style="margin-bottom:12px" onclick="go('w-shift',${act.id})">Твоя смена</button>` : ''}
+        ${list.map(o => `<div class="card" onclick="go('w-order',${o.id})">
+          <div class="row"><b>${esc(o.short)}</b><b>${esc(o.rate)} ₽</b></div>
+          <div class="hint">${esc(o.address)}</div>
+          <div class="hint">Занято ${o.workers.length}/${o.need}</div></div>`).join('') || '<p class="hint" style="text-align:center">Пока нет заявок</p>'}`;
+    },
+    'w-stats'() {
+      const e = (d.earn || []).filter(x => x.id === uid), DAY = 864e5, now = Date.now();
+      const sum = days => e.filter(x => now - x.t < days * DAY).reduce((s, x) => s + x.amt, 0);
+      const cnt = days => e.filter(x => now - x.t < days * DAY).length;
+      return back('home') + tabs('w-stats') + `<h1>Заработок</h1>
+        <div class="stats">${[['День', 1], ['Неделя', 7], ['Месяц', 30]].map(([n, k]) => `<div class="card"><div class="hint">${n}</div><b>${sum(k)} ₽</b><div class="hint">смен: ${cnt(k)}</div></div>`).join('')}</div>
+        <div class="hint" style="text-align:center">Всего на балансе: ${d.bal[uid] || 0} ₽</div>`;
+    },
+    'w-order'() {
+      const o = d.orders.find(x => x.id === v.id);
+      if (!o || o.status !== 'open') return back('w-list') + '<p class="hint">Заявка уже закрыта</p>';
+      return back('w-list') + `<div class="card"><b>${esc(o.short)}</b>
+        <div class="hint">${esc(o.address)}</div><div class="hint">Ставка: ${esc(o.rate)} ₽</div>
+        <div style="margin-top:8px"><b>Занято ${o.workers.length}/${o.need}</b></div></div>
+        <button onclick="take(${o.id})">Взять заявку</button>`;
+    },
+    'w-shift'() {
+      const o = d.orders.find(x => x.id === v.id), w = o && mine(o);
+      if (!w) return back('w-list') + '<p class="hint">Нет активной смены</p>';
+      let ctl;
+      if (o.status === 'done') ctl = `<p class="timer" style="font-size:20px">✅ Оплата ${o.rate} ₽ начислена</p><button onclick="go('w-list')">К заявкам</button>`;
+      else if (w.finished) ctl = `<p class="hint" style="text-align:center">Ждём подтверждения заказчика…</p>`;
+      else if (w.started) ctl = timer(w.started) + `<button onclick="finish(${o.id})">Закончил</button>`;
+      else ctl = `<button onclick="start(${o.id})">Начать смену</button>
+        <div class="note">Начать смену можно, когда вы встретитесь с человеком, который вас встречает.</div>`;
+      return back('w-list') + `<h1>Твоя смена</h1>
+        <div class="bubble"><b>${esc(o.short)}</b>\n\n${esc(o.desc)}\n\n📍 ${esc(o.address)}\n📞 Встречающий: ${esc(o.phone)}\n💰 ${esc(o.rate)} ₽</div>${ctl}`;
+    },
+    /* ---------- ЗАКАЗЧИК ---------- */
+    'c-form'() {
+      const f = (k, l, ta) => `<label>${l}</label>${ta ? `<textarea rows="4" id="${k}">${esc(draft[k])}</textarea>` : `<input id="${k}" value="${esc(draft[k])}">`}`;
+      return back('home') + `<h1>Новая заявка</h1>
+        ${f('desc', 'Описание заявки', 1)}${f('short', 'Краткое описание')}${f('address', 'Адрес')}${f('phone', 'Номер встречающего')}
+        ${f('rate', 'Ставка на 1 человека, ₽')}${f('need', 'Сколько людей нужно (1–4)')}
+        <button onclick="check()">Проверка заявки</button>
+        ${d.orders.some(o => o.owner === uid) ? `<button class="sec" style="margin-top:10px" onclick="go('c-list')">Твои смены</button>` : ''}`;
+    },
+    'c-check'() {
+      return `<h1>Проверьте заявку</h1><div class="bubble"><b>${esc(draft.short)}</b>\n\n${esc(draft.desc)}\n\n📍 ${esc(draft.address)}\n📞 ${esc(draft.phone)}\n💰 ${esc(draft.rate)} ₽ × ${esc(draft.need)} чел.</div>
+        <div class="stack">${checked ? `<button onclick="pay()">Оплатить</button>` : `<button onclick="checked=true;render()">Проверил</button>`}
+        <button class="sec" onclick="go('c-form')">Изменить</button></div>`;
+    },
+    'c-list'() {
+      const l = d.orders.filter(o => o.owner === uid).reverse();
+      return back('home') + `<h1>Твои смены</h1>` + l.map(o => `<div class="card" onclick="go('c-order',${o.id})">
+        <div class="row"><b>${esc(o.short)}</b><b>${o.workers.length}/${o.need}</b></div>
+        <div class="hint">${stat(o)}</div></div>`).join('');
+    },
+    'c-order'() {
+      const o = d.orders.find(x => x.id === v.id); if (!o) return back('c-list');
+      const st = o.workers.map(w => w.started).filter(Boolean), all = o.workers.length && o.workers.every(w => w.finished);
+      return back('c-list') + `<h1>${esc(o.short)}</h1><div class="card"><div class="row"><b>Людей</b><b>${o.workers.length}/${o.need}</b></div>
+        <div class="hint">${esc(o.address)}</div></div>
+        ${o.status === 'done' ? '<p class="timer" style="font-size:20px">✅ Смена закрыта, оплата начислена</p>' :
+          st.length ? `<p class="hint" style="text-align:center">Смена началась</p>${timer(Math.min(...st))}` : `<p class="hint" style="text-align:center">${stat(o)}</p>`}
+        ${all && o.status !== 'done' ? `<button onclick="confirmEnd(${o.id})">Подтвердить конец смены</button>` : ''}`;
+    }
+  };
+  function stat(o) {
+    if (o.status === 'done') return 'Завершена';
+    if (o.workers.some(w => w.started)) return 'Смена началась';
+    return o.workers.length >= o.need ? 'Все на месте, ждём начала' : 'Набор людей';
+  }
+  window.stat = stat;
+  a.innerHTML = P[v.p]();
+}
+
+/* ===== Действия ===== */
+function check() {
+  ['desc', 'short', 'address', 'phone', 'rate', 'need'].forEach(k => draft[k] = $('#' + k).value.trim());
+  draft.need = Math.min(4, Math.max(1, parseInt(draft.need) || 1));
+  if (Object.values(draft).some(x => !x)) return alert('Заполните все поля');
+  checked = false; go('c-check');
+}
+function pay() { // сюда позже подключается оплата
+  const d = load();
+  d.orders.push({ id: Date.now(), owner: uid, ...draft, status: 'open', workers: [] });
+  save(d); draft = {}; checked = false; go('c-list');
+}
+function take(id) {
+  const d = load(), o = d.orders.find(x => x.id === id);
+  if (!o || o.status !== 'open' || o.workers.length >= o.need) { alert('Заявка уже закрыта'); return go('w-list'); }
+  o.workers.push({ id: uid });
+  if (o.workers.length >= o.need) o.status = 'full'; // заявка пропадает из подбора
+  save(d); go('w-shift', id);
+}
+const upd = (id, fn) => { const d = load(), o = d.orders.find(x => x.id === id); fn(o, mine(o), d); save(d); render(); };
+const start = id => upd(id, (o, w) => w.started = Date.now());
+const finish = id => upd(id, (o, w) => w.finished = Date.now());
+const confirmEnd = id => upd(id, (o, w, d) => { o.status = 'done'; d.earn = d.earn || []; o.workers.forEach(x => { d.bal[x.id] = (d.bal[x.id] || 0) + Number(o.rate); d.earn.push({ id: x.id, amt: Number(o.rate), t: Date.now() }); }); });
+
+/* ===== Обновление в реальном времени ===== */
+setInterval(() => document.querySelectorAll('[data-t]').forEach(e => e.textContent = clock(Date.now() - e.dataset.t)), 1000);
+setInterval(() => { if (v.p !== 'c-form') render(); }, 3000);
+window.addEventListener('storage', () => { if (v.p !== 'c-form') render(); });
+render();
+</script>
+</body>
+</html>
