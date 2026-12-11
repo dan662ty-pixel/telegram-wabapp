@@ -66,22 +66,21 @@ const tg = window.Telegram?.WebApp; tg?.ready(); tg?.expand();
 const U = tg?.initDataUnsafe?.user;
 const uid = U?.id ? 'tg' + U.id : (sessionStorage.uid = sessionStorage.uid || 'u' + Math.random().toString(36).slice(2, 7));
 const name = U?.first_name || 'друг';
+const ADMIN_IDS = [];   // сюда впишите Telegram ID администраторов, например ['tg123456']
+const isAdmin = ADMIN_IDS.includes(uid) || location.hash === '#admin'; // демо: добавьте #admin к ссылке
 
-/* ===== Связь с сервером (server.js) ===== */
-let DB = null, isAdmin = false; // isAdmin приходит с сервера (список ADMIN_IDS)
-const H = () => ({ 'content-type': 'application/json', 'x-init': tg?.initData || '', 'x-uid': uid });
-async function sync() { try { const r = await fetch('/api/db', { headers: H() }); if (!r.ok) return; const j = await r.json(); DB = j.db; isAdmin = j.admin; } catch (e) {} }
-async function call(a, p = {}) { try { const r = await fetch('/api/act', { method: 'POST', headers: H(), body: JSON.stringify({ a, name, ...p }) }); return await r.json(); } catch (e) { alert('Нет связи с сервером'); return { ok: false }; } }
-async function act(a, p) { const j = await call(a, p); await sync(); render(); return j; }
-const load = () => DB || { orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {}, names: {} };
+/* ===== Хранилище (ДЕМО: localStorage). Для реальной работы замените load()/save() на запросы к серверу ===== */
+const KEY = 'shifts_db';
+const load = () => Object.assign({ orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {} }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+const save = d => localStorage.setItem(KEY, JSON.stringify(d));
 
 /* ===== Состояние ===== */
 let role = localStorage.getItem('role_' + uid) || '';
-let v = { p: 'home', id: null }, draft = {}, checked = false, per = 1, lastToast = -1;
+let v = { p: 'home', id: null }, draft = {}, checked = false, per = 1, lastToast = Date.now();
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const go = (p, id = null) => { v = { p, id }; render(); window.scrollTo(0, 0); };
-const setRole = r => { role = r; localStorage.setItem('role_' + uid, r); call('role', { r }); go('home'); };
+const setRole = r => { role = r; localStorage.setItem('role_' + uid, r); go('home'); };
 const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), f = n => String(n).padStart(2, '0'); return f(s / 3600 | 0) + ':' + f(s % 3600 / 60 | 0) + ':' + f(s % 60); };
 const hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const timer = t => `<div class="timer" data-t="${t}">${clock(Date.now() - t)}</div>`;
@@ -93,11 +92,11 @@ const bar = o => `<div class="bar"><i style="width:${o.workers.length / o.need *
 const hdr = sub => `<div class="hd"><div class="av">${esc((name[0] || '?').toUpperCase())}</div><div style="flex:1"><div class="hint">${sub}</div><h2>Привет, ${esc(name)}</h2></div>${role ? '<button class="chip" onclick="setRole(\'\')">Сменить роль</button>' : ''}</div>`;
 
 /* ===== Уведомления ===== */
+const notify = (d, to, text) => { d.notes.push({ to, text, t: Date.now(), from: uid }); d.notes = d.notes.slice(-200); };
 const vis = d => d.notes.filter(n => n.from !== uid && (n.to === uid || (n.to === 'w' && role === 'worker'))).sort((a, b) => b.t - a.t);
 const unread = d => vis(d).filter(n => n.t > (d.seen[uid] || 0)).length;
 function toasts(d) {
-  if (!DB || v.p === 'notes') return;
-  if (lastToast < 0) { lastToast = Math.max(0, ...vis(d).map(x => x.t)); return; }
+  if (v.p === 'notes') return;
   const n = vis(d).filter(x => x.t > lastToast); if (!n.length) return;
   lastToast = n[0].t;
   const t = $('#toast'); t.textContent = '🔔 ' + n[0].text; t.classList.add('show');
@@ -183,16 +182,16 @@ const P = {
       ${all && o.status !== 'done' ? `<button class="btn gr" onclick="confirmEnd(${o.id})">Подтвердить конец смены</button>` : ''}`;
   },
   notes(d) {
-    const ps = d.seen[uid] || 0, l = vis(d); d.seen[uid] = Date.now(); call('seen'); lastToast = Math.max(lastToast, 0, ...l.map(x => x.t));
+    const ps = d.seen[uid] || 0, l = vis(d); d.seen[uid] = Date.now(); save(d); lastToast = Date.now();
     return `<h2 style="margin-bottom:12px">Уведомления</h2>` + (l.map(n => `<div class="card n">${n.t > ps ? '<i class="dot"></i>' : ''}<div><div>${esc(n.text)}</div><div class="hint">${hm(n.t)}</div></div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Пока нет уведомлений</p>');
   },
   chat(d) {
     const tid = isAdmin && v.id ? v.id : uid;
-    return `${isAdmin ? bk('a-inbox') : ''}<h2>${isAdmin ? 'Чат: ' + esc((d.names || {})[tid] || tid) : 'Поддержка'}</h2><div class="hint">${isAdmin ? 'Вы отвечаете как администратор' : 'Чат с администратором'}</div>
+    return `${isAdmin ? bk('a-inbox') : ''}<h2>${isAdmin ? 'Чат: ' + esc(tid) : 'Поддержка'}</h2><div class="hint">${isAdmin ? 'Вы отвечаете как администратор' : 'Чат с администратором'}</div>
       <div id="msgs">${msgs(d, tid)}</div><div class="cin"><input id="ci" placeholder="Сообщение" onkeydown="if(event.key==='Enter')send('${tid}')"><button class="btn s" onclick="send('${tid}')">➤</button></div>`;
   },
   'a-inbox'(d) {
-    return `<h2 style="margin-bottom:12px">Обращения</h2>` + (Object.keys(d.chat).map(k => { const m = d.chat[k].slice(-1)[0]; return `<div class="card tap" onclick="go('chat','${k}')"><b>${esc((d.names || {})[k] || k)}</b><div class="hint">${esc(m.x).slice(0, 60)}</div></div>`; }).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Обращений пока нет</p>');
+    return `<h2 style="margin-bottom:12px">Обращения</h2>` + (Object.keys(d.chat).map(k => { const m = d.chat[k].slice(-1)[0]; return `<div class="card tap" onclick="go('chat','${k}')"><b>${esc(k)}</b><div class="hint">${esc(m.x).slice(0, 60)}</div></div>`; }).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Обращений пока нет</p>');
   }
 };
 
@@ -209,33 +208,44 @@ function check() {
   if (Object.values(draft).some(x => !x)) return alert('Заполните все поля');
   checked = false; go('c-check');
 }
-async function pay() { // сюда позже подключается оплата
-  await act('pay', { draft }); draft = {}; checked = false; go('list');
+function pay() { // сюда позже подключается оплата
+  const d = load();
+  d.orders.push({ id: Date.now(), owner: uid, ...draft, status: 'open', workers: [] });
+  notify(d, 'w', `Новая заявка: ${draft.short} — ${draft.rate} ₽`);
+  save(d); draft = {}; checked = false; go('list');
 }
-async function take(id) {
-  const j = await act('take', { id });
-  if (!j.ok) { alert('Заявка уже закрыта'); return go('list'); }
-  go('w-shift', id);
+function take(id) {
+  const d = load(), o = d.orders.find(x => x.id === id);
+  if (!o || o.status !== 'open' || o.workers.length >= o.need) { alert('Заявка уже закрыта'); return go('list'); }
+  o.workers.push({ id: uid });
+  notify(d, o.owner, `Заявку «${o.short}» взял рабочий: ${o.workers.length}/${o.need}`);
+  if (o.workers.length >= o.need) { o.status = 'full'; notify(d, o.owner, `Все места в заявке «${o.short}» заняты`); }
+  save(d); go('w-shift', id);
 }
-const start = id => act('start', { id });
-const finish = id => act('finish', { id });
-const confirmEnd = id => act('confirm', { id });
-async function send(tid) {
-  const i = $('#ci'), x = i.value.trim(); if (!x) return; i.value = '';
-  await call('send', { tid, x }); await sync();
-  $('#msgs').innerHTML = msgs(load(), tid); window.scrollTo(0, document.body.scrollHeight);
+const upd = (id, fn) => { const d = load(), o = d.orders.find(x => x.id === id); fn(o, mine(o), d); save(d); render(); };
+const start = id => upd(id, (o, w, d) => { w.started = Date.now(); notify(d, o.owner, `Смена началась: «${o.short}»`); });
+const finish = id => upd(id, (o, w, d) => { w.finished = Date.now(); notify(d, o.owner, `Рабочий закончил «${o.short}». Подтвердите конец смены`); });
+const confirmEnd = id => upd(id, (o, w, d) => {
+  o.status = 'done';
+  o.workers.forEach(x => { d.bal[x.id] = (d.bal[x.id] || 0) + Number(o.rate); d.earn.push({ id: x.id, amt: Number(o.rate), t: Date.now() }); notify(d, x.id, `Оплата ${o.rate} ₽ за «${o.short}» начислена`); });
+});
+function send(tid) {
+  const i = $('#ci'), x = i.value.trim(); if (!x) return;
+  const d = load(); (d.chat[tid] = d.chat[tid] || []).push({ f: isAdmin ? 'a' : 'u', x, t: Date.now() });
+  if (isAdmin) notify(d, tid, 'Ответ поддержки: ' + x);
+  else if (d.chat[tid].length === 1) d.chat[tid].push({ f: 'a', x: 'Спасибо за обращение! Администратор ответит вам здесь.', t: Date.now() });
+  save(d); i.value = ''; $('#msgs').innerHTML = msgs(d, tid); window.scrollTo(0, document.body.scrollHeight);
 }
 
-/* ===== Реальное время (опрос сервера) ===== */
+/* ===== Реальное время ===== */
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => e.textContent = clock(Date.now() - e.dataset.t)), 1000);
-const tick = async () => {
+const tick = () => {
   if (v.p === 'c-form') return;
-  await sync();
   if (v.p === 'chat') { const d = load(), tid = isAdmin && v.id ? v.id : uid; $('#msgs').innerHTML = msgs(d, tid); $('#nav').innerHTML = navHtml(d); toasts(d); }
   else render();
 };
-setInterval(tick, 3000);
-render(); sync().then(() => { if (role === 'worker') call('role', { r: 'worker' }); render(); });
+setInterval(tick, 3000); window.addEventListener('storage', tick);
+render();
 </script>
 </body>
 </html>
