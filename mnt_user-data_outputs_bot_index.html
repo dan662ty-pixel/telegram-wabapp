@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Смены</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#f6f5ff;--card:#fff;--tx:#17142b;--hint:#8a88a3;--ac:#6a2ee8;--ac2:#8b4dff;--acl:#efe9ff;--gr:#1fb36e;--grl:#e0f6ea;--ln:#ece9f7;--sh:0 6px 20px rgba(106,46,232,.08)}
+@media(prefers-color-scheme:dark){:root{--bg:#0e0d1a;--card:#1a1831;--tx:#f2f0ff;--hint:#9a97b8;--acl:#2a2250;--grl:#10342a;--ln:#2a2746;--sh:none}}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--tx);font:15px/1.4 -apple-system,"SF Pro Text",Segoe UI,Roboto,sans-serif;padding-bottom:96px}
+#app{max-width:520px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top,0px)) 16px 0}
+button{font:inherit;border:0;cursor:pointer}
+h1{font-size:23px;font-weight:800;letter-spacing:-.3px}h2{font-size:21px;font-weight:800}h3{font-size:17px;font-weight:800;margin:0}
+.hd{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.logo{width:46px;height:46px;flex:none}
+.ib{width:44px;height:44px;border-radius:14px;background:var(--card);color:var(--tx);box-shadow:var(--sh);display:grid;place-items:center;position:relative;flex:none;font-size:24px;line-height:1}
+.dot2{position:absolute;top:9px;right:10px;width:10px;height:10px;border-radius:50%;background:#ff4d5e;border:2px solid var(--card)}
+.av{width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#ffb86b,#ff7a8a);color:#fff;display:grid;place-items:center;font-weight:700;font-size:18px;flex:none;overflow:hidden;padding:0}
+.av img{width:100%;height:100%;object-fit:cover}.av.big{width:76px;height:76px;font-size:30px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:20px;padding:14px;margin-bottom:12px;box-shadow:var(--sh)}
+.tap:active{opacity:.7}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.hint{color:var(--hint);font-size:13px}
+.hero{border-radius:22px;padding:18px;color:#fff;margin-bottom:14px}
+.hero.ac{background:linear-gradient(135deg,#5a1fd8,#8b4dff)}
+.hero.gr{background:var(--grl);color:var(--tx)}.hero.gr .big{color:var(--gr)}.hero.gr .sub{color:var(--hint);opacity:1}
+.hero .big{font-size:40px;font-weight:800;margin:6px 0 2px;letter-spacing:-1px}.hero .sub{opacity:.88;font-size:13px}
+.delta{display:inline-block;background:rgba(255,255,255,.2);border-radius:10px;padding:2px 8px;font-size:12px;font-weight:700}
+.seg{display:flex;background:rgba(255,255,255,.2);border-radius:20px;padding:3px}
+.seg button{background:none;color:#fff;padding:5px 10px;border-radius:16px;font-size:12px;font-weight:600}
+.seg button.on{background:#fff;color:var(--ac)}
+.seg.lt{background:var(--acl);width:100%;margin-bottom:14px}.seg.lt button{flex:1;color:var(--hint);padding:9px 0;font-size:14px}
+.seg.lt button.on{background:var(--card);color:var(--tx);box-shadow:var(--sh)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:6px}
+.tile{background:var(--card);border:1px solid var(--ln);border-radius:20px;padding:14px;box-shadow:var(--sh);display:flex;flex-direction:column;gap:4px}
+.tile span{font-size:13px;font-weight:600}.tile b{font-size:26px;font-weight:800}
+.ti{width:38px;height:38px;border-radius:12px;background:var(--acl);display:grid;place-items:center;font-style:normal;font-size:18px;flex:none}
+.sh{margin:18px 2px 10px}.lnk{color:var(--ac);font-weight:600;cursor:pointer}
+.ocard{display:flex;gap:12px}
+.thumb{width:84px;height:84px;border-radius:16px;background:linear-gradient(135deg,#e9e0ff,#cdbbff);display:grid;place-items:center;font-size:38px;flex:none}
+.oc{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}.oc>b{font-size:16px}.price{font-size:20px;font-weight:800}
+.btn{width:100%;padding:15px;border-radius:16px;background:linear-gradient(135deg,#6a2ee8,#8b4dff);color:#fff;font-weight:700;margin-top:10px;font-size:16px}
+.btn.gr{background:var(--gr)}.btn.sec{background:var(--acl);color:var(--ac)}
+.btn.s{width:auto;padding:10px 18px;margin:0;font-size:14px;border-radius:14px}.btn[disabled]{opacity:.4}
+.pill{display:inline-block;padding:4px 10px;border-radius:10px;font-size:12px;font-weight:700}
+.pill.gr{background:var(--grl);color:var(--gr)}.pill.ac{background:var(--acl);color:var(--ac)}
+.role{background:var(--card);border:1px solid var(--ln);border-left:6px solid var(--gr);border-radius:20px;padding:24px 18px;margin-bottom:12px;box-shadow:var(--sh)}
+.role.ac{border-left-color:var(--ac)}.role b{display:block;font-size:20px;margin-bottom:4px}.role span{color:var(--hint);font-size:14px}
+.chip{background:var(--acl);color:var(--ac);border-radius:16px;padding:6px 12px;font-size:12px;font-weight:600}
+.chip.on{background:var(--ac);color:#fff}.seg2{display:flex;gap:8px}
+.rolesel{appearance:none;-webkit-appearance:none;background:var(--acl) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236a2ee8' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--ac);border:0;border-radius:14px;padding:6px 30px 6px 12px;font:inherit;font-weight:600;font-size:14px;margin-top:6px}
+#map{position:relative;z-index:0;height:300px;border-radius:20px;margin:10px 0}
+.bk{background:none;color:var(--ac);padding:0;margin-bottom:10px;font-size:15px;font-weight:600}
+.bar{height:8px;background:var(--acl);border-radius:6px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--ac)}
+.bubble{background:var(--card);border:1px solid var(--ln);border-radius:20px 20px 20px 6px;padding:14px;white-space:pre-wrap;margin:12px 0 14px;box-shadow:var(--sh)}
+.timer{font-size:42px;font-weight:800;text-align:center;margin:14px 0;font-variant-numeric:tabular-nums;letter-spacing:-1px}
+.note{font-size:12px;color:var(--hint);margin:8px 2px}
+label{font-size:13px;color:var(--hint)}
+input,textarea{width:100%;font:inherit;border:1px solid var(--ln);background:var(--card);color:var(--tx);border-radius:14px;padding:13px;margin:4px 0 12px;outline:0}
+input:focus,textarea:focus{border-color:var(--ac)}
+.bars{display:flex;align-items:flex-end;gap:10px;height:110px;border-bottom:1px solid var(--ln)}
+.bars div{flex:1;height:100%;display:flex;align-items:flex-end}.bars i{width:100%;border-radius:8px 8px 4px 4px;background:var(--ac2);opacity:.85}
+.blabs{display:flex;gap:10px;margin:6px 0 14px}.blabs span{flex:1;text-align:center;font-size:11px;color:var(--hint)}
+.amt{font-size:46px;font-weight:800;letter-spacing:-1px}.illu{margin:8px 0}
+.steps div{display:flex;gap:12px;align-items:center;margin:10px 0}
+.steps i{width:28px;height:28px;border-radius:50%;background:var(--acl);color:var(--ac);display:grid;place-items:center;font-style:normal;font-weight:700;font-size:14px;flex:none}
+.lock{text-align:center;color:var(--hint);font-size:12px;margin-top:10px}
+.sd{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ac2);margin-right:6px}.sd.g{background:var(--gr)}
+nav{position:fixed;left:0;right:0;bottom:0;max-width:520px;margin:0 auto;display:flex;background:var(--card);border-radius:24px 24px 0 0;box-shadow:0 -6px 24px rgba(106,46,232,.1);padding:8px 6px calc(8px + env(safe-area-inset-bottom,0px));z-index:5}
+nav button{flex:1;background:none;color:var(--hint);display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10px;font-weight:600;position:relative;padding:4px 0}
+nav button.on{color:var(--ac)}
+.bd{position:absolute;top:-2px;left:54%;background:#ff4d5e;color:#fff;border-radius:9px;font-style:normal;font-size:10px;padding:1px 5px}
+.toast{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:12px;right:12px;max-width:496px;margin:0 auto;background:var(--tx);color:var(--bg);border-radius:16px;padding:12px 14px;z-index:9;transform:translateY(-200%);transition:.3s}
+.toast.show{transform:none}
+.n{display:flex;gap:10px;align-items:flex-start}.dot{width:8px;height:8px;border-radius:50%;background:var(--ac);flex:none;margin-top:6px}
+#msgs{padding-bottom:64px;margin-top:10px}
+.m{max-width:80%;padding:9px 12px;border-radius:18px 18px 18px 4px;background:var(--card);border:1px solid var(--ln);margin:6px 0;white-space:pre-wrap;word-break:break-word}
+.m.me{margin-left:auto;background:var(--ac);color:#fff;border-radius:18px 18px 4px 18px;border-color:var(--ac)}
+.cin{position:fixed;left:0;right:0;bottom:calc(68px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;padding:8px 16px;background:var(--bg);max-width:520px;margin:0 auto;z-index:4}
+.cin input{margin:0}
+</style>
+</head>
+<body>
+<div id="toast" class="toast"></div>
+<div id="app"></div>
+<nav id="nav"></nav>
+<script>
+/* ===== Telegram ===== */
+const tg = window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+const U = tg?.initDataUnsafe?.user;
+const uid = U?.id ? 'tg' + U.id : (sessionStorage.uid = sessionStorage.uid || 'u' + Math.random().toString(36).slice(2, 7));
+const name = U?.first_name || 'друг';
+
+/* ===== Связь с сервером (server.js) ===== */
+let DB = null, isAdmin = false; // isAdmin приходит с сервера (список ADMIN_IDS)
+const H = () => ({ 'content-type': 'application/json', 'x-init': tg?.initData || '', 'x-uid': uid });
+async function sync() { try { const r = await fetch('/api/db', { headers: H() }); if (!r.ok) return; const j = await r.json(); DB = j.db; isAdmin = j.admin; } catch (e) {} }
+async function call(a, p = {}) { try { const r = await fetch('/api/act', { method: 'POST', headers: H(), body: JSON.stringify({ a, name, ...p }) }); return await r.json(); } catch (e) { alert('Нет связи с сервером'); return { ok: false }; } }
+async function act(a, p) { const j = await call(a, p); await sync(); render(); return j; }
+const load = () => DB || { orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {}, names: {} };
+
+/* ===== Состояние ===== */
+let role = localStorage.getItem('role_' + uid) || '';
+let v = { p: 'home', id: null }, draft = {}, checked = false, per = 1, lastToast = -1, invW = null, extH = 1, waitPid = null;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const go = (p, id = null) => { v = { p, id }; render(); window.scrollTo(0, 0); };
+const setRole = r => { role = r; localStorage.setItem('role_' + uid, r); call('role', { r }); go('home'); };
+const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), f = n => String(n).padStart(2, '0'); return f(s / 3600 | 0) + ':' + f(s % 3600 / 60 | 0) + ':' + f(s % 60); };
+const hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const timer = t => `<div class="timer" data-t="${t}">${clock(Date.now() - t)}</div>`;
+const mine = o => o.workers.find(w => w.id === uid);
+const myActive = d => d.orders.find(o => o.status !== 'done' && mine(o));
+const bk = to => `<button class="bk" onclick="go('${to}')">‹ Назад</button>`;
+const stat = o => o.status === 'done' ? 'Завершена' : o.status === 'awaiting_payment' ? 'Ожидает оплаты' : o.workers.some(w => w.ext) ? '⏱ Запрос на продление' : o.workers.some(w => w.started) ? 'Смена началась' : o.workers.length >= o.need ? 'Все на месте, ждём начала' : 'Набор людей';
+const bar = o => `<div class="bar"><i style="width:${o.workers.length / o.need * 100}%"></i></div>`;
+const hdr = d => `<div class="hd"><svg class="logo" viewBox="0 0 48 48"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b4dff"/><stop offset="1" stop-color="#5b21d6"/></linearGradient></defs><path d="M28 3L7 27h12l-4 18 26-27H29z" fill="url(#lg)"/></svg><div style="flex:1"><h1>Смены</h1><div class="hint">Биржа краткосрочных рабочих смен</div></div><button class="ib" onclick="go('notes')">🔔${unread(d) ? '<i class="dot2"></i>' : ''}</button>${role ? `<button class="av" onclick="go('profile')">${avatar()}</button>` : ''}</div>`;
+
+/* ===== Уведомления ===== */
+const vis = d => d.notes.filter(n => n.from !== uid && (n.to === uid || (n.to === 'w' && role === 'worker'))).sort((a, b) => b.t - a.t);
+const unread = d => vis(d).filter(n => n.t > (d.seen[uid] || 0)).length;
+function toasts(d) {
+  if (!DB || v.p === 'notes') return;
+  if (lastToast < 0) { lastToast = Math.max(0, ...vis(d).map(x => x.t)); return; }
+  const n = vis(d).filter(x => x.t > lastToast); if (!n.length) return;
+  lastToast = n[0].t;
+  const t = $('#toast'); t.textContent = '🔔 ' + n[0].text; t.classList.add('show');
+  tg?.HapticFeedback?.notificationOccurred('success');
+  clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('show'), 4000);
+}
+
+/* ===== Навигация ===== */
+const svg = p => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+const I = { home: '<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>', list: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/>', bell: '<path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 2h16zM10 21h4"/>', chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>', map: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"/>', fav: '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.7 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>' };
+const TAB = { home: 'home', 'w-shift': 'home', list: 'list', 'w-order': 'list', 'c-form': 'list', profile: 'home', 'w-shifts': 'home', 'c-wait': 'list', 'w-pay': 'home', 'c-check': 'list', 'c-order': 'list', notes: 'notes', map: 'map', fav: 'fav', chat: 'chat', 'a-inbox': 'chat' };
+const navHtml = d => {
+  const t = TAB[v.p], b = unread(d), tabs = [['home', 'Главная'], ['list', role === 'customer' ? 'Смены' : 'Заявки']];
+  if (role === 'worker') tabs.push(['map', 'Карта']);
+  if (role === 'customer') tabs.push(['fav', 'Избранное']);
+  tabs.push(['notes', 'Уведомления'], ['chat', 'Поддержка']);
+  return tabs.map(([k, l]) => `<button class="${t === k ? 'on' : ''}" onclick="go('${k === 'chat' && isAdmin ? 'a-inbox' : k}')">${svg(I[k === 'notes' ? 'bell' : k])}<span>${l}</span>${k === 'notes' && b ? `<i class="bd">${b}</i>` : ''}</button>`).join('');
+};
+
+/* ===== Экраны ===== */
+const wCard = o => { const inv = (o.invited || []).includes(uid); return `<div class="card ocard tap" onclick="go('w-order',${o.id})"><div class="thumb">${ico(o)}</div><div class="oc"><div><span class="pill gr">● Набор: ${o.workers.length} из ${o.need}</span>${inv ? ' <span class="pill ac">⭐ Приглашение</span>' : ''}</div><b>${esc(o.short)}</b><div class="hint">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint">🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч · комиссия ${esc(o.feePct ?? 0)}%</div><div class="row" style="margin-top:6px"><b class="price">${fmt(netOf(o))} ₽</b>${inv ? `<button class="btn s sec" onclick="event.stopPropagation();go('w-order',${o.id})">Подробнее</button>` : `<button class="btn s" onclick="event.stopPropagation();quickTake(${o.id})">Взять заявку</button>`}</div></div></div>`; };
+const cCard = o => `<div class="card ocard tap" onclick="go('c-order',${o.id})"><div class="thumb">${ico(o)}</div><div class="oc"><div><span class="pill ac">👥 ${o.workers.length}/${o.need}</span></div><b>${esc(o.short)}</b><div class="hint">${stat(o)}</div><div class="hint">🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч</div><b class="price">${fmt(o.total)} ₽</b></div></div>`;
+const msgs = (d, tid) => (d.chat[tid] || []).map(m => `<div class="m ${(isAdmin ? m.f === 'a' : m.f === 'u') ? 'me' : ''}">${esc(m.x)}<div class="hint" style="opacity:.7;font-size:11px">${hm(m.t)}</div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Напишите нам — администратор ответит здесь</p>';
+
+const netOf = o => o.net ?? o.pay;
+const fmt = n => Number(n || 0).toLocaleString('ru-RU');
+const ago = t => { const m = Math.floor((Date.now() - t) / 6e4); return m < 1 ? 'только что' : m < 60 ? m + ' мин назад' : m < 1440 ? Math.floor(m / 60) + ' ч назад' : Math.floor(m / 1440) + ' дн назад'; };
+const ico = o => /груз|склад|перен|короб|разгруз/i.test((o.short || '') + ' ' + (o.desc || '')) ? '📦' : /убор|клин|мойк|мыть/i.test((o.short || '') + ' ' + (o.desc || '')) ? '🧹' : '🧰';
+const avatar = () => U?.photo_url ? `<img src="${esc(U.photo_url)}" alt="">` : esc((name[0] || '?').toUpperCase());
+const invFirst = (a, b) => (b.invited || []).includes(uid) - (a.invited || []).includes(uid);
+const myNet = o => { const w = mine(o) || {}, g = (o.pay || 0) + (w.extraPay || 0); return g - Math.round(g * (o.feePct || 0) / 100); };
+const buckets = (e, days, n) => { const now = Date.now(), span = days * 864e5, step = span / n, out = Array.from({ length: n }, (_, i) => ({ v: 0, t: now - span + i * step, step })); e.forEach(x => { const i = Math.floor((x.t - (now - span)) / step); if (i >= 0 && i < n) out[i].v += x.amt; }); return out; };
+const spark = (v, c) => { if (v.length < 2) v = [0, ...v, 0]; const mx = Math.max(...v, 1), w = 110, h = 44, p = v.map((y, i) => [(i / (v.length - 1) * w).toFixed(1), (h - 5 - y / mx * (h - 10)).toFixed(1)]); return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="${p.map(q => q.join(',')).join(' ')}"/><circle cx="${w}" cy="${p[p.length - 1][1]}" r="3.5" fill="${c}"/></svg>`; };
+const seg = (cls, labels) => `<div class="seg ${cls}">${[[1, labels[0]], [7, labels[1]], [30, labels[2]]].map(([k, l]) => `<button class="${per === k ? 'on' : ''}" onclick="per=${k};render()">${l}</button>`).join('')}</div>`;
+const PHONE = '<svg viewBox="0 0 220 120" width="100%" height="120"><rect x="20" y="40" width="90" height="56" rx="10" fill="#6a2ee8" opacity=".25" transform="rotate(-12 65 68)"/><rect x="110" y="34" width="90" height="56" rx="10" fill="#6a2ee8" opacity=".5" transform="rotate(10 155 62)"/><rect x="82" y="8" width="56" height="104" rx="12" fill="#fff" stroke="#6a2ee8" stroke-width="3"/><circle cx="110" cy="60" r="16" fill="#6a2ee8"/><path d="M102 60l6 6 11-12" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const payHow = `<div class="illu">${PHONE}</div><div class="steps"><div><i>1</i><span>Откройте страницу оплаты</span></div><div><i>2</i><span>Выберите способ оплаты у платёжной системы</span></div><div><i>3</i><span>Подтвердите оплату и вернитесь в приложение</span></div></div>`;
+const shiftCard = o => { const w = mine(o) || {}, st = o.status === 'done' ? 'Завершена · ' + ago(w.finished || o.id) : w.finished ? 'Ждёт подтверждения' : w.started ? 'Идёт смена' : 'Ждёт начала'; return `<div class="card tap" onclick="go('w-shift',${o.id})"><div class="row"><span class="hint"><i class="sd ${o.status === 'done' ? 'g' : ''}"></i>${st}</span><b class="price">${fmt(myNet(o))} ₽</b></div><b>${esc(o.short)}</b><div class="hint">🕒 ${esc(o.hours + (w.extra || 0))} ч · ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div></div>`; };
+const payoutsBlock = d => (d.payouts || []).length ? '<h3>Заявки на выплату</h3>' + d.payouts.map(p => `<div class="card"><div class="row"><b>${esc((d.names || {})[p.uid] || p.uid)}</b><b>${esc(p.amount)} ₽</b></div><div class="hint">${p.status === 'processing' ? 'в обработке у провайдера' : 'ждёт подтверждения'}</div>${p.status === 'requested' ? `<button class="btn gr" onclick="payoutDo('payout_release','${p.id}')">Выплатить</button><button class="btn sec" onclick="payoutDo('payout_reject','${p.id}')">Отклонить</button>` : `<button class="btn sec" onclick="payoutDo('payout_check','${p.id}')">Проверить статус</button>`}</div>`).join('') : '';
+const nm = (d, id) => (d.names || {})[id] || 'Рабочий';
+const xg = (o, h) => Math.round(o.rate * h);
+const xn = (o, h) => xg(o, h) - Math.round(xg(o, h) * (o.feePct ?? 0) / 100);
+const cityOrders = d => d.loc ? d.orders.filter(o => o.status === 'open' && !mine(o) && (!o.cityKey || o.cityKey === d.loc.key)) : [];
+const mapList = d => cityOrders(d).map(wCard).join('') || '<p class="hint" style="text-align:center;margin:14px 0">В вашем городе пока нет заявок</p>';
+const extCard = (o, w) => w.ext
+  ? `<div class="card"><b>Продление +${w.ext.h} ч</b><div class="hint">Ждём подтверждения заказчика. Вы получите +${xn(o, w.ext.h)} ₽ после комиссии</div></div>`
+  : `<div class="card"><b>Продлить смену</b>${w.extra ? `<div class="hint">Уже продлено на +${w.extra} ч</div>` : ''}<div class="hint" style="margin:4px 0 8px">На сколько часов?</div><div class="seg2">${[1, 2, 3, 4].map(h => `<button class="chip ${extH === h ? 'on' : ''}" onclick="extH=${h};render()">${h} ч</button>`).join('')}</div><div class="hint" style="margin:8px 0">Вы получите +${xn(o, extH)} ₽ после комиссии</div><button class="btn sec" style="margin:0" onclick="extend(${o.id})">Запросить продление на ${extH} ч</button></div>`;
+const P = {
+  home(d) {
+    if (!role) return hdr(d) + `<h3 style="margin:8px 2px 12px">Выберите, как хотите работать</h3>
+      <div class="role" onclick="setRole('worker')"><b>Рабочий</b><span>Берите заявки, начинайте смену и получайте оплату</span></div>
+      <div class="role ac" onclick="setRole('customer')"><b>Заказчик</b><span>Создавайте заявки и следите за сменами в реальном времени</span></div>`;
+    if (role === 'worker') {
+      const e = d.earn.filter(x => x.id === uid), now = Date.now(), win = per * 864e5;
+      const sum = e.filter(x => now - x.t < win).reduce((a, x) => a + x.amt, 0), prev = e.filter(x => now - x.t >= win && now - x.t < 2 * win).reduce((a, x) => a + x.amt, 0);
+      const delta = prev > 0 ? Math.round((sum - prev) / prev * 100) : null;
+      const mineO = d.orders.filter(o => mine(o)), act = mineO.filter(o => o.status !== 'done'), cur = myActive(d);
+      const open = d.orders.filter(o => o.status === 'open' && !mine(o)).sort(invFirst).slice(0, 2);
+      return hdr(d) + `<div class="hero ac"><div class="row"><span>Мой заработок</span>${seg('', ['День', 'Неделя', 'Месяц'])}</div>
+        <div class="row" style="align-items:flex-end"><div><div class="big">${fmt(sum)} ₽</div>${delta !== null ? `<span class="delta">${delta >= 0 ? '↑' : '↓'} ${Math.abs(delta)}%</span>` : '<span class="sub">смен: ' + e.filter(x => now - x.t < win).length + '</span>'}</div>${spark(buckets(e, per, 8).map(b => b.v), '#fff')}</div></div>
+        <div class="tiles"><div class="tile tap" onclick="go('w-shifts')"><i class="ti">💼</i><span>Активные смены</span><b>${act.length}</b></div><div class="tile tap" onclick="go('profile')"><i class="ti">✅</i><span>Выполнено смен</span><b>${mineO.length - act.length}</b></div></div>
+        ${cur ? `<div class="row sh"><h3>Моя смена</h3></div>${shiftCard(cur)}` : ''}
+        <div class="row sh"><h3>Доступные заявки</h3><a class="lnk" onclick="go('list')">Все →</a></div>${open.map(wCard).join('') || '<p class="hint" style="margin:0 2px">Пока нет заявок</p>'}`;
+    }
+    const all = d.orders.filter(o => o.owner === uid), act = all.filter(o => o.status !== 'done');
+    return hdr(d) + `<div class="hero ac"><div class="sub">Активные смены</div><div class="big">${act.length}</div><div class="sub">завершено ${all.length - act.length} из ${all.length}</div></div>
+      <div class="tiles"><div class="tile tap" onclick="go('list')"><i class="ti">💼</i><span>Всего заявок</span><b>${all.length}</b></div><div class="tile tap" onclick="go('fav')"><i class="ti">⭐</i><span>Избранные работники</span><b>${(d.favs || []).length}</b></div></div>
+      <button class="btn" onclick="go('c-form')">＋ Создать заявку</button>
+      <div class="row sh"><h3>Ближайшие смены</h3><a class="lnk" onclick="go('list')">Все →</a></div>${act.slice(-3).reverse().map(cCard).join('') || '<p class="hint" style="margin:0 2px">Пока нет активных смен</p>'}`;
+  },
+  list(d) {
+    if (!role) return P.home(d);
+    if (role === 'worker') {
+      const l = d.orders.filter(o => o.status === 'open' && !mine(o)).reverse().sort((a, b) => (b.invited || []).includes(uid) - (a.invited || []).includes(uid));
+      return `<h2 style="margin-bottom:12px">Заявки</h2>` + (l.map(wCard).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Пока нет заявок</p>');
+    }
+    const l = d.orders.filter(o => o.owner === uid).reverse();
+    return `<h2 style="margin-bottom:12px">Твои смены</h2>` + l.map(cCard).join('') + `<button class="btn" onclick="go('c-form')">＋ Новая заявка</button>`;
+  },
+  'w-order'(d) {
+    const o = d.orders.find(x => x.id === v.id);
+    if (!o || o.status !== 'open') return bk('list') + '<p class="hint">Заявка уже закрыта</p>';
+    return bk('list') + `<div class="card"><div class="row"><b>${esc(o.short)}</b><span class="pill gr">${esc(netOf(o))} ₽</span></div><div class="hint">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint">${esc(o.rate)} ₽/ч · ${esc(o.hours)} ч · комиссия ${esc(o.feePct ?? 0)}%</div>
+      ${bar(o)}<b>Занято ${o.workers.length}/${o.need}</b></div><button class="btn" onclick="take(${o.id})">Взять заявку</button>`;
+  },
+  'w-shift'(d) {
+    const o = d.orders.find(x => x.id === v.id), w = o && mine(o);
+    if (!w) return bk('home') + '<p class="hint">Нет активной смены</p>';
+    let ctl;
+    if (o.status === 'done') ctl = `<div class="card" style="text-align:center">✅ Оплата ${esc(netOf(o))} ₽ начислена</div>`;
+    else if (w.finished) ctl = `<p class="hint" style="text-align:center">Ждём подтверждения заказчика…</p>`;
+    else if (w.started) ctl = timer(w.started) + extCard(o, w) + `<button class="btn gr" onclick="finish(${o.id})">Закончил</button>`;
+    else ctl = `<button class="btn gr" onclick="start(${o.id})">Начать смену</button><div class="note">Начать смену можно, когда вы встретитесь с человеком, который вас встречает.</div>`;
+    return bk('home') + `<h2>Твоя смена</h2><div class="bubble"><b>${esc(o.short)}</b>\n\n${esc(o.desc)}\n\n📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}\n📞 Встречающий: ${esc(o.phone)}\n💰 ${esc(o.rate)} ₽/ч × ${esc(o.hours)} ч = ${esc(o.pay)} ₽\n➖ Комиссия сервиса ${esc(o.feePct ?? 0)}%: ${esc(o.fee ?? 0)} ₽\n✅ Вы получите: ${esc(netOf(o))} ₽</div>${ctl}`;
+  },
+  'c-form'() {
+    const f = (k, l, ta) => `<label>${l}</label>${ta ? `<textarea rows="4" id="${k}">${esc(draft[k])}</textarea>` : `<input id="${k}" value="${esc(draft[k])}">`}`;
+    return bk('home') + `<h2 style="margin-bottom:12px">Новая заявка</h2>${f('desc', 'Описание заявки', 1)}${f('short', 'Краткое описание')}${f('city', 'Город')}${f('address', 'Адрес')}${f('phone', 'Номер встречающего')}${f('hours', 'Время работы, часов')}${f('rate', 'Ставка за 1 час на 1 человека, ₽')}${f('need', 'Сколько людей нужно (1–4)')}
+      <button class="btn" onclick="check()">Проверка заявки</button>`;
+  },
+  'c-check'(d) {
+    const pc = d.pay || {}, fee = pc.fee ?? 0, one = payOne(draft), total = payAll(draft), feeT = Math.round(one * fee / 100) * draft.need;
+    const pre = `<div class="row" style="margin-bottom:10px"><button class="ib" onclick="go('c-form')">‹</button><h2 style="flex:1;text-align:center;margin-right:54px">Оплата заказа</h2></div>
+      <div class="amt">${fmt(total)} ₽</div><div class="hint" style="margin-bottom:12px">Итого к оплате</div>
+      <div class="bubble"><b>${esc(draft.short)}</b>\n\n${esc(draft.desc)}\n\n📍 ${esc(draft.city)}, ${esc(draft.address)}\n📞 ${esc(draft.phone)}\n⏱ ${esc(draft.hours)} ч · 👥 ${esc(draft.need)} чел.</div>
+      <div class="card"><b>Состав заказа</b><div class="row" style="margin-top:8px"><span class="hint">${esc(draft.hours)} ч × ${esc(draft.rate)} ₽ × ${esc(draft.need)} чел.</span><span>${fmt(total)} ₽</span></div><div class="row"><span class="hint">В том числе комиссия платформы (${fee}%)</span><span>${fmt(feeT)} ₽</span></div><div class="row" style="margin-top:8px"><b>К оплате</b><b>${fmt(total)} ₽</b></div></div>`;
+    if (!checked) return pre + `<button class="btn" onclick="checked=true;render()">Проверил</button><button class="btn sec" onclick="go('c-form')">Изменить</button>`;
+    return pre + (pc.on ? payHow : '') + `<button class="btn" onclick="pay()">${pc.on ? 'Перейти к оплате →' : 'Оплатить ' + fmt(total) + ' ₽'}</button>` +
+      (pc.on ? '<div class="lock">🔒 Безопасная оплата</div>' : '<div class="note" style="text-align:center">Оплата пока в режиме заглушки: деньги не списываются</div>') + `<button class="btn sec" onclick="go('c-form')">Изменить</button>`;
+  },
+  'c-order'(d) {
+    const o = d.orders.find(x => x.id === v.id); if (!o) return bk('list');
+    const st = o.workers.map(w => w.started).filter(Boolean), all = o.workers.length && o.workers.every(w => w.finished);
+    return `${bk('list')}<h2>${esc(o.short)}</h2><div class="hint" style="margin-bottom:12px">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div>
+      <div class="hero ac"><div class="sub">Набрано людей</div><div class="big">${o.workers.length}/${o.need}</div><div class="sub">${stat(o)}</div></div>
+      <div class="card row"><span>Сумма заявки</span><b>${esc(o.total)} ₽</b></div>
+      ${o.status === 'awaiting_payment' ? `<div class="card"><b>Ожидает оплаты</b><div class="hint">Рабочие увидят заявку после оплаты</div><button class="btn" onclick="startCheckout('${o.pid}')">Оплатить ${esc(o.total)} ₽</button></div>` : ''}
+      ${o.status === 'done' ? '<div class="card">✅ Смена закрыта, оплата начислена</div>' : st.length ? `<div class="card"><div class="hint" style="text-align:center">Смена началась</div>${timer(Math.min(...st))}</div>` : ''}
+      ${o.workers.map(w => `<div class="card"><div class="row"><b>${esc(nm(d, w.id))}</b><span class="row" style="gap:8px"><span class="pill ${w.finished ? 'gr' : 'ac'}">${w.finished ? 'закончил' : w.started ? 'на смене' : 'ждёт начала'}</span><button class="chip" onclick="fav('${w.id}')">${(d.favs || []).includes(w.id) ? '★' : '☆'}</button></span></div>
+        ${w.extra ? `<div class="hint">Продлено на +${w.extra} ч</div>` : ''}
+        ${w.ext ? `<div style="margin-top:8px"><b>Просит продлить на ${w.ext.h} ч</b><div class="hint">Доплата: ${xg(o, w.ext.h)} ₽</div>${w.ext.pid ? `<button class="btn gr" onclick="startCheckout('${w.ext.pid}')">Оплатить доплату ${xg(o, w.ext.h)} ₽</button>` : `<button class="btn gr" onclick="extAns('${w.id}',${o.id},true)">Подтвердить и доплатить ${xg(o, w.ext.h)} ₽</button>`}<button class="btn sec" onclick="extAns('${w.id}',${o.id},false)">Отклонить</button></div>` : ''}</div>`).join('')}
+      ${all && o.status !== 'done' ? `<button class="btn gr" onclick="confirmEnd(${o.id})">Подтвердить конец смены</button>` : ''}`;
+  },
+  map(d) {
+    if (role !== 'worker') return P.home(d);
+    const loc = d.loc, cityForm = `<div class="row" style="gap:8px;margin-top:8px"><input id="cityin" placeholder="Или введите город" style="margin:0"><button class="btn s" onclick="setCity()">OK</button></div>`;
+    if (!loc) return `<h2 style="margin-bottom:12px">Карта заявок</h2><div class="card"><b>Где вы находитесь?</b><div class="hint" style="margin:4px 0 10px">Покажем заявки в вашем городе.</div><button class="btn" style="margin:0" onclick="detect()">📍 Определить местоположение</button>${cityForm}</div>`;
+    return `<div class="row" style="margin-bottom:6px"><h2>Карта заявок</h2><button class="chip" onclick="detect()">📍 Обновить</button></div><div class="hint">Ваш город: <b>${esc(loc.city || '—')}</b></div><div id="map"></div><div id="maplist">${mapList(d)}</div>${cityForm}`;
+  },
+  fav(d) {
+    if (role !== 'customer') return P.home(d);
+    const f = d.favs || [], open = d.orders.filter(o => o.owner === uid && o.status === 'open');
+    return `<h2 style="margin-bottom:12px">Избранное</h2>` + (f.map(id => `<div class="card"><div class="row"><b>${esc(nm(d, id))}</b><button class="chip" onclick="fav('${id}')">★ Убрать</button></div>` +
+      (invW === id ? (open.length ? open.map(o => `<button class="btn sec" onclick="invite('${id}',${o.id})">Пригласить на «${esc(o.short)}» (${o.workers.length}/${o.need})</button>`).join('') + `<button class="btn s" style="margin-top:8px" onclick="invW=null;render()">Отмена</button>` : `<div class="hint" style="margin-top:8px">Нет открытых заявок. Создайте заявку и пригласите после оплаты.</div>`)
+        : `<button class="btn" onclick="invW='${id}';render()">Пригласить на смену</button>`) + `</div>`).join('') || `<p class="hint" style="text-align:center;margin-top:30px">Нажимайте ☆ у рабочих в карточке смены, чтобы сохранить их здесь</p>`);
+  },
+  'c-wait'() {
+    return `<div class="row" style="margin-bottom:10px"><button class="ib" onclick="go('list')">‹</button><h2 style="flex:1;text-align:center;margin-right:54px">Оплата заказа</h2></div>
+      <div class="card"><b>Ожидаем подтверждение оплаты</b><div class="hint" style="margin-top:4px">Когда оплата подтвердится, придёт уведомление.</div></div>${payHow}
+      <button class="btn" onclick="startCheckout(waitPid)">Открыть страницу оплаты →</button><button class="btn sec" onclick="checkPay()">Я оплатил — проверить</button><div class="lock">🔒 Безопасная оплата</div>`;
+  },
+  'w-pay'(d) {
+    const pc = d.pay || {}, det = d.payout, bal = d.bal[uid] || 0, can = pc.on && det && bal >= (pc.min || 100);
+    const st = { requested: 'ожидает выплаты', processing: 'в обработке', paid: 'выплачено', failed: 'ошибка, деньги вернулись', rejected: 'отклонено, деньги вернулись' };
+    return `${bk('home')}<h2 style="margin-bottom:12px">Вывод средств</h2><div class="hero gr"><div class="sub">Доступно к выводу</div><div class="big">${bal} ₽</div></div>
+      ${!pc.on ? '<div class="card"><div class="hint">Вывод станет доступен после подключения платёжной системы. Ваш баланс сохраняется.</div></div>' : `
+      <div class="card"><b>Реквизиты для выплаты по СБП</b>${det ? `<div class="hint">Сейчас: ${esc(det.phone)} · ${esc(det.bankId)}</div>` : ''}<label>Телефон (+7XXXXXXXXXX)</label><input id="ph"><label>Банк (идентификатор в СБП)</label><input id="bnk"><button class="btn sec" style="margin:0" onclick="saveDetails()">Сохранить реквизиты</button></div>
+      <button class="btn gr" ${can ? '' : 'disabled style="opacity:.4"'} onclick="withdraw()">Вывести ${bal} ₽</button><div class="note">Минимум ${pc.min || 100} ₽. Выплату подтверждает администратор.</div>`}
+      ${(d.payouts || []).slice().reverse().map(p => `<div class="card row"><span>${esc(p.amount)} ₽</span><span class="pill ac">${st[p.status] || esc(p.status)}</span></div>`).join('')}`;
+  },
+  profile(d) {
+    if (!role) return P.home(d);
+    const full = [U?.first_name, U?.last_name].filter(Boolean).join(' ') || name;
+    const head = `${bk('home')}<div class="hd" style="margin-top:4px"><div class="av big">${avatar()}</div><div style="flex:1"><h2>${esc(full)}</h2><select class="rolesel" onchange="setRole(this.value)"><option value="worker" ${role === 'worker' ? 'selected' : ''}>Рабочий</option><option value="customer" ${role === 'customer' ? 'selected' : ''}>Заказчик</option></select></div></div>`;
+    if (role === 'worker') {
+      const e = d.earn.filter(x => x.id === uid), bal = d.bal[uid] || 0, n = per === 1 ? 6 : per === 7 ? 7 : 4, b = buckets(e, per === 1 ? 1 : per === 7 ? 7 : 28, n), mx = Math.max(...b.map(x => x.v), 1);
+      const WD = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'], lab = b.map((x, i) => per === 1 ? new Date(x.t).getHours() + 'ч' : per === 7 ? WD[new Date(x.t + x.step / 2).getDay()] : 'Н' + (i + 1));
+      let c = 0; const cum = e.slice(-10).map(x => c += x.amt), mineO = d.orders.filter(o => mine(o)).reverse().slice(0, 3);
+      return head + `<div class="hero gr"><div class="row"><div><div class="sub">Мой баланс</div><div class="big">${fmt(bal)} ₽</div></div>${spark(cum, '#1fb36e')}</div></div>
+        ${seg('lt', ['Сегодня', 'Неделя', 'Месяц'])}
+        <div class="bars">${b.map(x => `<div><i style="height:${Math.max(6, x.v / mx * 100)}%"></i></div>`).join('')}</div><div class="blabs">${lab.map(l => `<span>${l}</span>`).join('')}</div>
+        <div class="card row tap" onclick="go('w-pay')"><div style="display:flex;gap:12px;align-items:center"><i class="ti">💳</i><div><b>Вывод средств</b><div class="hint">По номеру телефона через СБП</div></div></div><span class="hint">›</span></div>
+        <div class="row sh"><h3>Мои смены</h3><a class="lnk" onclick="go('w-shifts')">Все →</a></div>${mineO.map(shiftCard).join('') || '<p class="hint" style="margin:0 2px">Смен пока нет</p>'}`;
+    }
+    const all = d.orders.filter(o => o.owner === uid), spent = all.filter(o => o.status !== 'awaiting_payment').reduce((a, o) => a + o.total, 0);
+    return head + `<div class="tiles"><div class="tile"><i class="ti">💼</i><span>Всего заявок</span><b>${all.length}</b></div><div class="tile"><i class="ti">💰</i><span>Оплачено</span><b>${fmt(spent)} ₽</b></div></div>
+      <div class="row sh"><h3>Мои заявки</h3><a class="lnk" onclick="go('list')">Все →</a></div>${all.slice().reverse().slice(0, 3).map(cCard).join('') || '<p class="hint" style="margin:0 2px">Заявок пока нет</p>'}`;
+  },
+  'w-shifts'(d) {
+    return `${bk('home')}<h2 style="margin-bottom:12px">Мои смены</h2>` + (d.orders.filter(o => mine(o)).reverse().map(shiftCard).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Смен пока нет</p>');
+  },
+  notes(d) {
+    const ps = d.seen[uid] || 0, l = vis(d); d.seen[uid] = Date.now(); call('seen'); lastToast = Math.max(lastToast, 0, ...l.map(x => x.t));
+    return `<h2 style="margin-bottom:12px">Уведомления</h2>` + (l.map(n => `<div class="card n">${n.t > ps ? '<i class="dot"></i>' : ''}<div><div>${esc(n.text)}</div><div class="hint">${hm(n.t)}</div></div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Пока нет уведомлений</p>');
+  },
+  chat(d) {
+    const tid = isAdmin && v.id ? v.id : uid;
+    return `${isAdmin ? bk('a-inbox') : ''}<h2>${isAdmin ? 'Чат: ' + esc((d.names || {})[tid] || tid) : 'Поддержка'}</h2><div class="hint">${isAdmin ? 'Вы отвечаете как администратор' : 'Чат с администратором'}</div>
+      <div id="msgs">${msgs(d, tid)}</div><div class="cin"><input id="ci" placeholder="Сообщение" onkeydown="if(event.key==='Enter')send('${tid}')"><button class="btn s" onclick="send('${tid}')">➤</button></div>`;
+  },
+  'a-inbox'(d) {
+    return `<div class="hero ac"><div class="sub">Доход платформы (комиссия)</div><div class="big">${(d.revenue || 0).toLocaleString('ru-RU')} ₽</div></div>${payoutsBlock(d)}<h2 style="margin-bottom:12px">Обращения</h2>` + (Object.keys(d.chat).map(k => { const m = d.chat[k].slice(-1)[0]; return `<div class="card tap" onclick="go('chat','${k}')"><b>${esc((d.names || {})[k] || k)}</b><div class="hint">${esc(m.x).slice(0, 60)}</div></div>`; }).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Обращений пока нет</p>');
+  }
+};
+
+function render() {
+  const d = load(); $('#app').innerHTML = P[v.p](d);
+  $('#nav').innerHTML = navHtml(load()); toasts(d); if (v.p === 'map') drawMap(d);
+  if (v.p === 'chat') window.scrollTo(0, document.body.scrollHeight);
+}
+
+/* ===== Карта и местоположение ===== */
+let MAP = null, LAYER = null;
+function drawMap(d) {
+  const loc = d.loc, el = $('#map'); if (!el || !window.L || !loc || loc.lat == null) return;
+  if (MAP) MAP.remove();
+  MAP = L.map(el).setView([loc.lat, loc.lng], 11);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(MAP);
+  LAYER = L.layerGroup().addTo(MAP);
+  L.circleMarker([loc.lat, loc.lng], { radius: 8, color: '#5b5fe0', fillOpacity: .9 }).addTo(MAP).bindTooltip('Вы здесь');
+  markers(d);
+}
+function markers(d) {
+  if (!LAYER) return;
+  const list = cityOrders(d), sig = list.map(o => o.id + ':' + o.workers.length).join();
+  if (LAYER._sig === sig) return; LAYER._sig = sig; LAYER.clearLayers();
+  list.filter(o => o.lat != null).forEach(o => L.marker([o.lat, o.lng]).addTo(LAYER).bindPopup(`<b>${esc(o.short)}</b><br>${esc(netOf(o))} ₽ · ${o.workers.length}/${o.need}<br><a href="#" onclick="go('w-order',${o.id});return false">Открыть</a>`));
+}
+function geo() {
+  return new Promise(res => {
+    const web = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { timeout: 8000 }) : res(null);
+    const L2 = tg?.LocationManager;
+    if (L2 && tg.isVersionAtLeast?.('8.0')) L2.init(() => L2.getLocation(l => l ? res({ lat: l.latitude, lng: l.longitude }) : web())); else web();
+  });
+}
+async function detect() {
+  const p = await geo(); if (!p) return alert('Не удалось определить местоположение. Введите город вручную.');
+  const j = await act('loc', p); if (!j.ok) alert('Не удалось определить город. Введите его вручную.');
+}
+async function setCity() {
+  const c = $('#cityin').value.trim(); if (!c) return;
+  const j = await act('loc', { city: c }); if (!j.ok) alert('Город не найден');
+}
+
+/* ===== Действия ===== */
+const payOne = d => Math.round(d.rate * d.hours), payAll = d => payOne(d) * d.need;
+function check() {
+  ['desc', 'short', 'city', 'address', 'phone', 'hours', 'rate', 'need'].forEach(k => draft[k] = $('#' + k).value.trim());
+  draft.need = Math.min(4, Math.max(1, parseInt(draft.need) || 1));
+  const h = parseFloat(String(draft.hours).replace(',', '.')), r = parseFloat(String(draft.rate).replace(',', '.'));
+  if (['desc', 'short', 'city', 'address', 'phone'].some(k => !draft[k])) return alert('Заполните все поля');
+  if (!(h >= 0.5 && h <= 24)) return alert('Время работы: от 0.5 до 24 часов');
+  if (!(r > 0)) return alert('Укажите ставку за час');
+  draft.hours = h; draft.rate = r; checked = false; go('c-check');
+}
+async function pay() {
+  const j = await act('pay', { draft });
+  if (!j.ok) { alert('Не удалось создать заявку'); return go('c-check'); }
+  draft = {}; checked = false;
+  if (j.pid) return startCheckout(j.pid); // оплата подключена: открываем страницу оплаты
+  go('list');                            // иначе заявка уже опубликована (заглушка)
+}
+async function startCheckout(pid) {
+  waitPid = pid;
+  const j = await call('checkout', { pid });
+  if (!j.ok) alert(j.err || 'Не удалось создать платёж');
+  else if (tg?.openLink) tg.openLink(j.url); else window.open(j.url, '_blank');
+  go('c-wait');
+}
+async function checkPay() {
+  const j = await act('check_payment', { pid: waitPid });
+  if (j.ok && j.status === 'succeeded') { alert('Оплата получена'); go('list'); }
+  else alert('Оплата пока не подтверждена. Если вы уже оплатили, подождите минуту и проверьте ещё раз.');
+}
+async function saveDetails() { const j = await act('payout_details', { phone: $('#ph').value, bankId: $('#bnk').value }); alert(j.ok ? 'Реквизиты сохранены' : (j.err || 'Проверьте данные')); }
+async function withdraw() { const j = await act('withdraw'); alert(j.ok ? 'Заявка на вывод создана' : (j.err || 'Не удалось создать заявку')); }
+const payoutDo = async (a, id) => { const j = await act(a, { id }); if (!j.ok) alert(j.err || 'Не удалось'); };
+async function quickTake(id) {
+  const ok = tg?.showConfirm ? await new Promise(r => tg.showConfirm('Взять заявку?', r)) : confirm('Взять заявку?');
+  if (ok) take(id);
+}
+async function take(id) {
+  const j = await act('take', { id });
+  if (!j.ok) { alert('Заявка уже закрыта'); return go('list'); }
+  go('w-shift', id);
+}
+const start = id => act('start', { id });
+const finish = id => act('finish', { id });
+const confirmEnd = id => act('confirm', { id });
+const extend = id => act('extend', { id, h: extH });
+const extAns = async (wid, id, ok) => { const j = await act('ext_answer', { wid, id, ok }); if (j.pid) startCheckout(j.pid); };
+const fav = w => act('fav', { w });
+const invite = async (w, id) => { const j = await act('invite', { w, id }); invW = null; alert(j.ok ? 'Приглашение отправлено' : 'Не удалось отправить'); render(); };
+async function send(tid) {
+  const i = $('#ci'), x = i.value.trim(); if (!x) return; i.value = '';
+  await call('send', { tid, x }); await sync();
+  $('#msgs').innerHTML = msgs(load(), tid); window.scrollTo(0, document.body.scrollHeight);
+}
+
+/* ===== Реальное время (опрос сервера) ===== */
+setInterval(() => document.querySelectorAll('[data-t]').forEach(e => e.textContent = clock(Date.now() - e.dataset.t)), 1000);
+const tick = async () => {
+  if (v.p === 'c-form' || v.p === 'w-pay') return;
+  await sync();
+  if (v.p === 'map') { const d = load(); markers(d); const l = $('#maplist'); if (l) l.innerHTML = mapList(d); $('#nav').innerHTML = navHtml(d); toasts(d); return; }
+  if (v.p === 'chat') { const d = load(), tid = isAdmin && v.id ? v.id : uid; $('#msgs').innerHTML = msgs(d, tid); $('#nav').innerHTML = navHtml(d); toasts(d); }
+  else render();
+};
+setInterval(tick, 3000);
+render(); sync().then(() => { if (role === 'worker') call('role', { r: 'worker' }); render(); });
+</script>
+</body>
+</html>
