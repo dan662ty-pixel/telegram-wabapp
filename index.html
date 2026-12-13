@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
-<title>Смены</title>
+<title>ТрудПро</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -82,6 +82,7 @@ nav button.on{color:var(--ac)}
 .m.me{margin-left:auto;background:var(--ac);color:#fff;border-radius:18px 18px 4px 18px;border-color:var(--ac)}
 .cin{position:fixed;left:0;right:0;bottom:calc(68px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;padding:8px 16px;background:var(--bg);max-width:520px;margin:0 auto;z-index:4}
 .cin input{margin:0}
+.err{background:#fff1f0;color:#a8071a;border:1px solid #ffa39e;border-radius:14px;padding:10px 12px;font-size:13px;margin-bottom:12px}
 </style>
 </head>
 <body>
@@ -96,10 +97,25 @@ const uid = U?.id ? 'tg' + U.id : (sessionStorage.uid = sessionStorage.uid || 'u
 const name = U?.first_name || 'друг';
 
 /* ===== Связь с сервером (server.js) ===== */
-let DB = null, isAdmin = false; // isAdmin приходит с сервера (список ADMIN_IDS)
+let DB = null, isAdmin = false, NETERR = '';
+const AUTHMSG = { blocked: 'Доступ к сервису ограничен администратором.', no_init: 'Откройте приложение через бота (кнопка меню или /start), а не по ссылке в браузере.', bad_hash: 'Не удалось войти: на сервере указан токен другого бота (проверьте BOT_TOKEN).', no_token: 'На сервере не задан BOT_TOKEN.', expired: 'Сессия устарела. Закройте и заново откройте приложение.' }; // isAdmin приходит с сервера (список ADMIN_IDS)
 const H = () => ({ 'content-type': 'application/json', 'x-init': tg?.initData || '', 'x-uid': uid });
-async function sync() { try { const r = await fetch('/api/db', { headers: H() }); if (!r.ok) return; const j = await r.json(); DB = j.db; isAdmin = j.admin; } catch (e) {} }
-async function call(a, p = {}) { try { const r = await fetch('/api/act', { method: 'POST', headers: H(), body: JSON.stringify({ a, name, ...p }) }); return await r.json(); } catch (e) { alert('Нет связи с сервером'); return { ok: false }; } }
+async function sync() {
+  try {
+    const r = await fetch('/api/db', { headers: H() });
+    if (r.status === 401 || r.status === 403) { const j = await r.json().catch(() => ({})); NETERR = AUTHMSG[j.why] || AUTHMSG.bad_hash; return; }
+    if (!r.ok) { NETERR = 'Сервер ответил ошибкой ' + r.status + '. Проверьте, что адрес приложения в настройках бота ведёт на ваш сервер (Render), а не на GitHub Pages.'; return; }
+    const j = await r.json(); DB = j.db; isAdmin = j.admin; NETERR = '';
+  } catch (e) { NETERR = 'Нет связи с сервером. На бесплатном Render он может «просыпаться» около минуты: подождите и откройте приложение снова.'; }
+}
+async function call(a, p = {}) {
+  try {
+    const r = await fetch('/api/act', { method: 'POST', headers: H(), body: JSON.stringify({ a, name, ...p }) });
+    const j = await r.json().catch(() => ({ ok: false }));
+    if (r.status === 401 || r.status === 403) { NETERR = AUTHMSG[j.why] || AUTHMSG.bad_hash; alert(NETERR); render(); }
+    return j;
+  } catch (e) { alert('Нет связи с сервером'); return { ok: false }; }
+}
 async function act(a, p) { const j = await call(a, p); await sync(); render(); return j; }
 const load = () => DB || { orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {}, names: {} };
 
@@ -114,11 +130,12 @@ const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), f = n => Str
 const hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const timer = t => `<div class="timer" data-t="${t}">${clock(Date.now() - t)}</div>`;
 const mine = o => o.workers.find(w => w.id === uid);
-const myActive = d => d.orders.find(o => o.status !== 'done' && mine(o));
+const myActive = d => d.orders.find(o => !fin(o) && mine(o));
 const bk = to => `<button class="bk" onclick="go('${to}')">‹ Назад</button>`;
-const stat = o => o.status === 'done' ? 'Завершена' : o.status === 'awaiting_payment' ? 'Ожидает оплаты' : o.workers.some(w => w.ext) ? '⏱ Запрос на продление' : o.workers.some(w => w.started) ? 'Смена началась' : o.workers.length >= o.need ? 'Все на месте, ждём начала' : 'Набор людей';
+const fin = o => o.status === 'done' || o.status === 'cancelled';
+const stat = o => o.status === 'cancelled' ? 'Отменена' : o.dispute ? '⚖️ Спор' : o.status === 'done' ? 'Завершена' : o.status === 'awaiting_payment' ? 'Ожидает оплаты' : o.workers.some(w => w.ext) ? '⏱ Запрос на продление' : o.workers.some(w => w.started) ? 'Смена началась' : o.workers.length >= o.need ? 'Все на месте, ждём начала' : 'Набор людей';
 const bar = o => `<div class="bar"><i style="width:${o.workers.length / o.need * 100}%"></i></div>`;
-const hdr = d => `<div class="hd"><svg class="logo" viewBox="0 0 48 48"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b4dff"/><stop offset="1" stop-color="#5b21d6"/></linearGradient></defs><path d="M28 3L7 27h12l-4 18 26-27H29z" fill="url(#lg)"/></svg><div style="flex:1"><h1>Смены</h1><div class="hint">Биржа краткосрочных рабочих смен</div></div><button class="ib" onclick="go('notes')">🔔${unread(d) ? '<i class="dot2"></i>' : ''}</button>${role ? `<button class="av" onclick="go('profile')">${avatar()}</button>` : ''}</div>`;
+const hdr = d => `<div class="hd"><svg class="logo" viewBox="0 0 48 48"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b4dff"/><stop offset="1" stop-color="#5b21d6"/></linearGradient></defs><path d="M28 3L7 27h12l-4 18 26-27H29z" fill="url(#lg)"/></svg><div style="flex:1"><h1>ТрудПро</h1><div class="hint">сервис краткосрочных смен</div></div><button class="ib" onclick="go('notes')">🔔${unread(d) ? '<i class="dot2"></i>' : ''}</button>${role ? `<button class="av" onclick="go('profile')">${avatar()}</button>` : ''}</div>`;
 
 /* ===== Уведомления ===== */
 const vis = d => d.notes.filter(n => n.from !== uid && (n.to === uid || (n.to === 'w' && role === 'worker'))).sort((a, b) => b.t - a.t);
@@ -136,12 +153,12 @@ function toasts(d) {
 /* ===== Навигация ===== */
 const svg = p => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const I = { home: '<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>', list: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/>', bell: '<path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 2h16zM10 21h4"/>', chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>', map: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"/>', fav: '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.7 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>' };
-const TAB = { home: 'home', 'w-shift': 'home', list: 'list', 'w-order': 'list', 'c-form': 'list', profile: 'home', 'w-shifts': 'home', 'c-wait': 'list', 'w-pay': 'home', 'c-check': 'list', 'c-order': 'list', notes: 'notes', map: 'map', fav: 'fav', chat: 'chat', 'a-inbox': 'chat' };
+const TAB = { home: 'home', 'w-shift': 'home', list: 'list', 'w-order': 'list', 'c-form': 'list', profile: 'home', 'w-shifts': 'home', 'c-wait': 'list', 'w-pay': 'home', 'c-check': 'list', 'c-order': 'list', notes: 'home', map: 'map', fav: 'fav', chat: 'chat', 'a-inbox': 'chat' };
 const navHtml = d => {
   const t = TAB[v.p], b = unread(d), tabs = [['home', 'Главная'], ['list', role === 'customer' ? 'Смены' : 'Заявки']];
   if (role === 'worker') tabs.push(['map', 'Карта']);
   if (role === 'customer') tabs.push(['fav', 'Избранное']);
-  tabs.push(['notes', 'Уведомления'], ['chat', 'Поддержка']);
+  tabs.push(['chat', 'Поддержка']); // уведомления открываются колокольчиком сверху
   return tabs.map(([k, l]) => `<button class="${t === k ? 'on' : ''}" onclick="go('${k === 'chat' && isAdmin ? 'a-inbox' : k}')">${svg(I[k === 'notes' ? 'bell' : k])}<span>${l}</span>${k === 'notes' && b ? `<i class="bd">${b}</i>` : ''}</button>`).join('');
 };
 
@@ -151,6 +168,7 @@ const cCard = o => `<div class="card ocard tap" onclick="go('c-order',${o.id})">
 const msgs = (d, tid) => (d.chat[tid] || []).map(m => `<div class="m ${(isAdmin ? m.f === 'a' : m.f === 'u') ? 'me' : ''}">${esc(m.x)}<div class="hint" style="opacity:.7;font-size:11px">${hm(m.t)}</div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Напишите нам — администратор ответит здесь</p>';
 
 const netOf = o => o.net ?? o.pay;
+const disputeBtn = o => fin(o) ? '' : o.dispute ? '<div class="note" style="text-align:center">⚖️ Спор открыт, решение примет администратор</div>' : `<button class="btn sec" onclick="openDispute(${o.id})">⚖️ Открыть спор</button>`;
 const fmt = n => Number(n || 0).toLocaleString('ru-RU');
 const ago = t => { const m = Math.floor((Date.now() - t) / 6e4); return m < 1 ? 'только что' : m < 60 ? m + ' мин назад' : m < 1440 ? Math.floor(m / 60) + ' ч назад' : Math.floor(m / 1440) + ' дн назад'; };
 const ico = o => /груз|склад|перен|короб|разгруз/i.test((o.short || '') + ' ' + (o.desc || '')) ? '📦' : /убор|клин|мойк|мыть/i.test((o.short || '') + ' ' + (o.desc || '')) ? '🧹' : '🧰';
@@ -162,12 +180,14 @@ const spark = (v, c) => { if (v.length < 2) v = [0, ...v, 0]; const mx = Math.ma
 const seg = (cls, labels) => `<div class="seg ${cls}">${[[1, labels[0]], [7, labels[1]], [30, labels[2]]].map(([k, l]) => `<button class="${per === k ? 'on' : ''}" onclick="per=${k};render()">${l}</button>`).join('')}</div>`;
 const PHONE = '<svg viewBox="0 0 220 120" width="100%" height="120"><rect x="20" y="40" width="90" height="56" rx="10" fill="#6a2ee8" opacity=".25" transform="rotate(-12 65 68)"/><rect x="110" y="34" width="90" height="56" rx="10" fill="#6a2ee8" opacity=".5" transform="rotate(10 155 62)"/><rect x="82" y="8" width="56" height="104" rx="12" fill="#fff" stroke="#6a2ee8" stroke-width="3"/><circle cx="110" cy="60" r="16" fill="#6a2ee8"/><path d="M102 60l6 6 11-12" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const payHow = `<div class="illu">${PHONE}</div><div class="steps"><div><i>1</i><span>Откройте страницу оплаты</span></div><div><i>2</i><span>Выберите способ оплаты у платёжной системы</span></div><div><i>3</i><span>Подтвердите оплату и вернитесь в приложение</span></div></div>`;
-const shiftCard = o => { const w = mine(o) || {}, st = o.status === 'done' ? 'Завершена · ' + ago(w.finished || o.id) : w.finished ? 'Ждёт подтверждения' : w.started ? 'Идёт смена' : 'Ждёт начала'; return `<div class="card tap" onclick="go('w-shift',${o.id})"><div class="row"><span class="hint"><i class="sd ${o.status === 'done' ? 'g' : ''}"></i>${st}</span><b class="price">${fmt(myNet(o))} ₽</b></div><b>${esc(o.short)}</b><div class="hint">🕒 ${esc(o.hours + (w.extra || 0))} ч · ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div></div>`; };
+const shiftCard = o => { const w = mine(o) || {}, st = o.status === 'cancelled' ? 'Отменена' : o.status === 'done' ? 'Завершена · ' + ago(w.finished || o.id) : w.finished ? 'Ждёт подтверждения' : w.started ? 'Идёт смена' : 'Ждёт начала'; return `<div class="card tap" onclick="go('w-shift',${o.id})"><div class="row"><span class="hint"><i class="sd ${o.status === 'done' ? 'g' : ''}"></i>${st}</span><b class="price">${fmt(myNet(o))} ₽</b></div><b>${esc(o.short)}</b><div class="hint">🕒 ${esc(o.hours + (w.extra || 0))} ч · ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div></div>`; };
 const payoutsBlock = d => (d.payouts || []).length ? '<h3>Заявки на выплату</h3>' + d.payouts.map(p => `<div class="card"><div class="row"><b>${esc((d.names || {})[p.uid] || p.uid)}</b><b>${esc(p.amount)} ₽</b></div><div class="hint">${p.status === 'processing' ? 'в обработке у провайдера' : 'ждёт подтверждения'}</div>${p.status === 'requested' ? `<button class="btn gr" onclick="payoutDo('payout_release','${p.id}')">Выплатить</button><button class="btn sec" onclick="payoutDo('payout_reject','${p.id}')">Отклонить</button>` : `<button class="btn sec" onclick="payoutDo('payout_check','${p.id}')">Проверить статус</button>`}</div>`).join('') : '';
 const nm = (d, id) => (d.names || {})[id] || 'Рабочий';
 const xg = (o, h) => Math.round(o.rate * h);
 const xn = (o, h) => xg(o, h) - Math.round(xg(o, h) * (o.feePct ?? 0) / 100);
-const cityOrders = d => d.loc ? d.orders.filter(o => o.status === 'open' && !mine(o) && (!o.cityKey || o.cityKey === d.loc.key)) : [];
+const dist = (a, b, c, e) => { const r = x => x * Math.PI / 180, h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(e - b) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
+const near = (o, l) => (l.key && o.cityKey === l.key) || (o.lat != null && l.lat != null && dist(o.lat, o.lng, l.lat, l.lng) <= 40); // тот же город или не дальше 40 км
+const cityOrders = d => d.loc ? d.orders.filter(o => o.status === 'open' && !mine(o) && ((!o.cityKey && o.lat == null) || near(o, d.loc))) : [];
 const mapList = d => cityOrders(d).map(wCard).join('') || '<p class="hint" style="text-align:center;margin:14px 0">В вашем городе пока нет заявок</p>';
 const extCard = (o, w) => w.ext
   ? `<div class="card"><b>Продление +${w.ext.h} ч</b><div class="hint">Ждём подтверждения заказчика. Вы получите +${xn(o, w.ext.h)} ₽ после комиссии</div></div>`
@@ -181,7 +201,7 @@ const P = {
       const e = d.earn.filter(x => x.id === uid), now = Date.now(), win = per * 864e5;
       const sum = e.filter(x => now - x.t < win).reduce((a, x) => a + x.amt, 0), prev = e.filter(x => now - x.t >= win && now - x.t < 2 * win).reduce((a, x) => a + x.amt, 0);
       const delta = prev > 0 ? Math.round((sum - prev) / prev * 100) : null;
-      const mineO = d.orders.filter(o => mine(o)), act = mineO.filter(o => o.status !== 'done'), cur = myActive(d);
+      const mineO = d.orders.filter(o => mine(o)), act = mineO.filter(o => !fin(o)), cur = myActive(d);
       const open = d.orders.filter(o => o.status === 'open' && !mine(o)).sort(invFirst).slice(0, 2);
       return hdr(d) + `<div class="hero ac"><div class="row"><span>Мой заработок</span>${seg('', ['День', 'Неделя', 'Месяц'])}</div>
         <div class="row" style="align-items:flex-end"><div><div class="big">${fmt(sum)} ₽</div>${delta !== null ? `<span class="delta">${delta >= 0 ? '↑' : '↓'} ${Math.abs(delta)}%</span>` : '<span class="sub">смен: ' + e.filter(x => now - x.t < win).length + '</span>'}</div>${spark(buckets(e, per, 8).map(b => b.v), '#fff')}</div></div>
@@ -189,7 +209,7 @@ const P = {
         ${cur ? `<div class="row sh"><h3>Моя смена</h3></div>${shiftCard(cur)}` : ''}
         <div class="row sh"><h3>Доступные заявки</h3><a class="lnk" onclick="go('list')">Все →</a></div>${open.map(wCard).join('') || '<p class="hint" style="margin:0 2px">Пока нет заявок</p>'}`;
     }
-    const all = d.orders.filter(o => o.owner === uid), act = all.filter(o => o.status !== 'done');
+    const all = d.orders.filter(o => o.owner === uid), act = all.filter(o => !fin(o));
     return hdr(d) + `<div class="hero ac"><div class="sub">Активные смены</div><div class="big">${act.length}</div><div class="sub">завершено ${all.length - act.length} из ${all.length}</div></div>
       <div class="tiles"><div class="tile tap" onclick="go('list')"><i class="ti">💼</i><span>Всего заявок</span><b>${all.length}</b></div><div class="tile tap" onclick="go('fav')"><i class="ti">⭐</i><span>Избранные работники</span><b>${(d.favs || []).length}</b></div></div>
       <button class="btn" onclick="go('c-form')">＋ Создать заявку</button>
@@ -214,15 +234,16 @@ const P = {
     const o = d.orders.find(x => x.id === v.id), w = o && mine(o);
     if (!w) return bk('home') + '<p class="hint">Нет активной смены</p>';
     let ctl;
-    if (o.status === 'done') ctl = `<div class="card" style="text-align:center">✅ Оплата ${esc(netOf(o))} ₽ начислена</div>`;
+    if (o.status === 'cancelled') ctl = '<div class="card" style="text-align:center">Заявка отменена администратором</div>';
+    else if (o.status === 'done') ctl = `<div class="card" style="text-align:center">✅ Оплата ${esc(netOf(o))} ₽ начислена</div>`;
     else if (w.finished) ctl = `<p class="hint" style="text-align:center">Ждём подтверждения заказчика…</p>`;
     else if (w.started) ctl = timer(w.started) + extCard(o, w) + `<button class="btn gr" onclick="finish(${o.id})">Закончил</button>`;
     else ctl = `<button class="btn gr" onclick="start(${o.id})">Начать смену</button><div class="note">Начать смену можно, когда вы встретитесь с человеком, который вас встречает.</div>`;
-    return bk('home') + `<h2>Твоя смена</h2><div class="bubble"><b>${esc(o.short)}</b>\n\n${esc(o.desc)}\n\n📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}\n📞 Встречающий: ${esc(o.phone)}\n💰 ${esc(o.rate)} ₽/ч × ${esc(o.hours)} ч = ${esc(o.pay)} ₽\n➖ Комиссия сервиса ${esc(o.feePct ?? 0)}%: ${esc(o.fee ?? 0)} ₽\n✅ Вы получите: ${esc(netOf(o))} ₽</div>${ctl}`;
+    return bk('home') + `<h2>Твоя смена</h2><div class="bubble"><b>${esc(o.short)}</b>\n\n${esc(o.desc)}\n\n📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}\n📞 Встречающий: ${esc(o.phone)}\n💰 ${esc(o.rate)} ₽/ч × ${esc(o.hours)} ч = ${esc(o.pay)} ₽\n➖ Комиссия сервиса ${esc(o.feePct ?? 0)}%: ${esc(o.fee ?? 0)} ₽\n✅ Вы получите: ${esc(netOf(o))} ₽</div>${ctl}${disputeBtn(o)}`;
   },
   'c-form'() {
     const f = (k, l, ta) => `<label>${l}</label>${ta ? `<textarea rows="4" id="${k}">${esc(draft[k])}</textarea>` : `<input id="${k}" value="${esc(draft[k])}">`}`;
-    return bk('home') + `<h2 style="margin-bottom:12px">Новая заявка</h2>${f('desc', 'Описание заявки', 1)}${f('short', 'Краткое описание')}${f('city', 'Город')}${f('address', 'Адрес')}${f('phone', 'Номер встречающего')}${f('hours', 'Время работы, часов')}${f('rate', 'Ставка за 1 час на 1 человека, ₽')}${f('need', 'Сколько людей нужно (1–4)')}
+    return bk('home') + `<h2 style="margin-bottom:12px">Новая заявка</h2>${f('desc', 'Описание заявки', 1)}${f('short', 'Краткое описание')}${f('city', 'Город')}${f('address', 'Адрес')}${f('phone', 'Номер встречающего')}${f('hours', 'Время работы, часов (от 2 до 24)')}${f('rate', 'Ставка за 1 час на 1 человека, ₽ (оформление минимально от двух часов)')}${f('need', 'Сколько людей нужно (1–4)')}
       <button class="btn" onclick="check()">Проверка заявки</button>`;
   },
   'c-check'(d) {
@@ -246,13 +267,14 @@ const P = {
       ${o.workers.map(w => `<div class="card"><div class="row"><b>${esc(nm(d, w.id))}</b><span class="row" style="gap:8px"><span class="pill ${w.finished ? 'gr' : 'ac'}">${w.finished ? 'закончил' : w.started ? 'на смене' : 'ждёт начала'}</span><button class="chip" onclick="fav('${w.id}')">${(d.favs || []).includes(w.id) ? '★' : '☆'}</button></span></div>
         ${w.extra ? `<div class="hint">Продлено на +${w.extra} ч</div>` : ''}
         ${w.ext ? `<div style="margin-top:8px"><b>Просит продлить на ${w.ext.h} ч</b><div class="hint">Доплата: ${xg(o, w.ext.h)} ₽</div>${w.ext.pid ? `<button class="btn gr" onclick="startCheckout('${w.ext.pid}')">Оплатить доплату ${xg(o, w.ext.h)} ₽</button>` : `<button class="btn gr" onclick="extAns('${w.id}',${o.id},true)">Подтвердить и доплатить ${xg(o, w.ext.h)} ₽</button>`}<button class="btn sec" onclick="extAns('${w.id}',${o.id},false)">Отклонить</button></div>` : ''}</div>`).join('')}
-      ${all && o.status !== 'done' ? `<button class="btn gr" onclick="confirmEnd(${o.id})">Подтвердить конец смены</button>` : ''}`;
+      ${all && !fin(o) ? `<button class="btn gr" onclick="confirmEnd(${o.id})">Подтвердить конец смены</button>` : ''}
+      ${disputeBtn(o)}`;
   },
   map(d) {
     if (role !== 'worker') return P.home(d);
     const loc = d.loc, cityForm = `<div class="row" style="gap:8px;margin-top:8px"><input id="cityin" placeholder="Или введите город" style="margin:0"><button class="btn s" onclick="setCity()">OK</button></div>`;
     if (!loc) return `<h2 style="margin-bottom:12px">Карта заявок</h2><div class="card"><b>Где вы находитесь?</b><div class="hint" style="margin:4px 0 10px">Покажем заявки в вашем городе.</div><button class="btn" style="margin:0" onclick="detect()">📍 Определить местоположение</button>${cityForm}</div>`;
-    return `<div class="row" style="margin-bottom:6px"><h2>Карта заявок</h2><button class="chip" onclick="detect()">📍 Обновить</button></div><div class="hint">Ваш город: <b>${esc(loc.city || '—')}</b></div><div id="map"></div><div id="maplist">${mapList(d)}</div>${cityForm}`;
+    return `<div class="row" style="margin-bottom:6px"><h2>Карта заявок</h2><button class="chip" onclick="detect()">📍 Обновить</button></div><div class="hint">Ваш город: <b>${esc(loc.city || 'определён по координатам')}</b></div><div id="map"></div><div id="maplist">${mapList(d)}</div>${cityForm}`;
   },
   fav(d) {
     if (role !== 'customer') return P.home(d);
@@ -298,7 +320,7 @@ const P = {
   },
   notes(d) {
     const ps = d.seen[uid] || 0, l = vis(d); d.seen[uid] = Date.now(); call('seen'); lastToast = Math.max(lastToast, 0, ...l.map(x => x.t));
-    return `<h2 style="margin-bottom:12px">Уведомления</h2>` + (l.map(n => `<div class="card n">${n.t > ps ? '<i class="dot"></i>' : ''}<div><div>${esc(n.text)}</div><div class="hint">${hm(n.t)}</div></div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Пока нет уведомлений</p>');
+    return `${bk('home')}<h2 style="margin-bottom:12px">Уведомления</h2>` + (l.map(n => `<div class="card n">${n.t > ps ? '<i class="dot"></i>' : ''}<div><div>${esc(n.text)}</div><div class="hint">${hm(n.t)}</div></div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Пока нет уведомлений</p>');
   },
   chat(d) {
     const tid = isAdmin && v.id ? v.id : uid;
@@ -311,7 +333,7 @@ const P = {
 };
 
 function render() {
-  const d = load(); $('#app').innerHTML = P[v.p](d);
+  const d = load(); $('#app').innerHTML = (NETERR ? `<div class="err">⚠️ ${esc(NETERR)}</div>` : '') + P[v.p](d);
   $('#nav').innerHTML = navHtml(load()); toasts(d); if (v.p === 'map') drawMap(d);
   if (v.p === 'chat') window.scrollTo(0, document.body.scrollHeight);
 }
@@ -334,19 +356,27 @@ function markers(d) {
   list.filter(o => o.lat != null).forEach(o => L.marker([o.lat, o.lng]).addTo(LAYER).bindPopup(`<b>${esc(o.short)}</b><br>${esc(netOf(o))} ₽ · ${o.workers.length}/${o.need}<br><a href="#" onclick="go('w-order',${o.id});return false">Открыть</a>`));
 }
 function geo() {
+  geo.denied = false;
   return new Promise(res => {
-    const web = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { timeout: 8000 }) : res(null);
+    let done = false; const fin = x => { if (!done) { done = true; res(x); } };
+    const web = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => fin({ lat: p.coords.latitude, lng: p.coords.longitude }), () => fin(null), { timeout: 8000, maximumAge: 600000 }) : fin(null);
     const L2 = tg?.LocationManager;
-    if (L2 && tg.isVersionAtLeast?.('8.0')) L2.init(() => L2.getLocation(l => l ? res({ lat: l.latitude, lng: l.longitude }) : web())); else web();
+    setTimeout(() => { if (!done) web(); }, 5000);  // Telegram не ответил — пробуем геолокацию браузера
+    setTimeout(() => fin(null), 15000);
+    if (L2 && tg.isVersionAtLeast?.('8.0')) L2.init(() => {
+      if (L2.isAccessRequested && !L2.isAccessGranted) { geo.denied = true; L2.openSettings?.(); return fin(null); }
+      L2.getLocation(l => l ? fin({ lat: l.latitude, lng: l.longitude }) : web());
+    }); else web();
   });
 }
 async function detect() {
-  const p = await geo(); if (!p) return alert('Не удалось определить местоположение. Введите город вручную.');
-  const j = await act('loc', p); if (!j.ok) alert('Не удалось определить город. Введите его вручную.');
+  const p = await geo();
+  if (!p) return alert(geo.denied ? 'Доступ к геолокации запрещён. Разрешите его в настройках Telegram или введите город вручную.' : 'Не удалось определить местоположение. Введите город вручную.');
+  const j = await act('loc', p); if (!j.ok) alert(j.err || 'Не удалось определить город. Введите его вручную.');
 }
 async function setCity() {
   const c = $('#cityin').value.trim(); if (!c) return;
-  const j = await act('loc', { city: c }); if (!j.ok) alert('Город не найден');
+  const j = await act('loc', { city: c }); if (!j.ok) alert(j.err || 'Город не найден');
 }
 
 /* ===== Действия ===== */
@@ -356,7 +386,7 @@ function check() {
   draft.need = Math.min(4, Math.max(1, parseInt(draft.need) || 1));
   const h = parseFloat(String(draft.hours).replace(',', '.')), r = parseFloat(String(draft.rate).replace(',', '.'));
   if (['desc', 'short', 'city', 'address', 'phone'].some(k => !draft[k])) return alert('Заполните все поля');
-  if (!(h >= 0.5 && h <= 24)) return alert('Время работы: от 0.5 до 24 часов');
+  if (!(h >= 2 && h <= 24)) return alert('Оформление возможно минимально от двух часов (максимум 24)');
   if (!(r > 0)) return alert('Укажите ставку за час');
   draft.hours = h; draft.rate = r; checked = false; go('c-check');
 }
@@ -382,6 +412,11 @@ async function checkPay() {
 async function saveDetails() { const j = await act('payout_details', { phone: $('#ph').value, bankId: $('#bnk').value }); alert(j.ok ? 'Реквизиты сохранены' : (j.err || 'Проверьте данные')); }
 async function withdraw() { const j = await act('withdraw'); alert(j.ok ? 'Заявка на вывод создана' : (j.err || 'Не удалось создать заявку')); }
 const payoutDo = async (a, id) => { const j = await act(a, { id }); if (!j.ok) alert(j.err || 'Не удалось'); };
+async function openDispute(id) {
+  const ok = tg?.showConfirm ? await new Promise(r => tg.showConfirm('Открыть спор по этой заявке? Администратор вмешается и примет решение.', r)) : confirm('Открыть спор по этой заявке?');
+  if (!ok) return;
+  const j = await act('dispute', { id }); if (j.ok) { alert('Спор открыт. Опишите ситуацию в разделе «Поддержка».'); go('chat'); }
+}
 async function quickTake(id) {
   const ok = tg?.showConfirm ? await new Promise(r => tg.showConfirm('Взять заявку?', r)) : confirm('Взять заявку?');
   if (ok) take(id);

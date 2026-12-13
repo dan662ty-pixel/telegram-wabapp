@@ -12,10 +12,11 @@ const BOT = process.env.BOT_TOKEN, WEBAPP = process.env.WEBAPP_URL, PORT = proce
 const ADMINS = (process.env.ADMIN_IDS || '').split(',').map(s => s.trim()).filter(Boolean).map(a => /^(tg|u)/.test(a) ? a : 'tg' + a);
 const FEE_PERCENT = Number(process.env.FEE_PERCENT ?? 10); // комиссия сервиса, %
 const SB = process.env.SUPABASE_URL, SBK = process.env.SUPABASE_KEY; // ключ service_role хранится ТОЛЬКО на сервере
-const pay = require('./payments'), PAY_ON = pay.enabled(), MIN_WITHDRAW = Number(process.env.MIN_WITHDRAW ?? 100);
+let pay; try { pay = require('./payments'); } catch (e) { console.warn('payments.js не найден: оплата отключена'); pay = { enabled: () => false }; }
+const PAY_ON = pay.enabled(), MIN_WITHDRAW = Number(process.env.MIN_WITHDRAW ?? 100);
 if (PAY_ON && (DEV || !SB || !BOT)) { console.error('Для реальных платежей нужны BOT_TOKEN и Supabase, а DEV должен быть выключен'); process.exit(1); }
-const hits = {}; // ограничение частоты запросов
-let db = { orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {}, names: {}, workers: [], locs: {}, favs: {}, payments: [], ledger: [], events: {}, payout: {}, payouts: [] };
+const lastWarn = {}, hits = {}; // ограничение частоты запросов
+let db = { orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {}, names: {}, workers: [], locs: {}, favs: {}, settings: {}, blocked: {}, payments: [], ledger: [], events: {}, payout: {}, payouts: [] };
 const sb = (method, qs, body, extra) => fetch(`${SB}/rest/v1/app_state${qs}`, { method, headers: { apikey: SBK, Authorization: 'Bearer ' + SBK, 'content-type': 'application/json', ...extra }, body: body && JSON.stringify(body) });
 async function init() { // загрузка данных из Supabase при старте
   const j = await (await sb('GET', '?id=eq.1&select=data')).json();
@@ -34,19 +35,19 @@ function notify(to, text, from) {
 }
 
 /* ===== Проверка, что запрос пришёл из Telegram ===== */
-function who(req) {
+function who(req) { // возвращает пользователя или { why: причина отказа }
   const init = req.headers['x-init'];
   if (init && BOT) {
     const p = new URLSearchParams(init), hash = p.get('hash'); p.delete('hash');
     const str = [...p.entries()].map(([k, v]) => k + '=' + v).sort().join('\n');
     const key = crypto.createHmac('sha256', 'WebAppData').update(BOT).digest();
     const calc = Buffer.from(crypto.createHmac('sha256', key).update(str).digest('hex'), 'hex'), got = Buffer.from(String(hash), 'hex');
-    if (calc.length !== got.length || !crypto.timingSafeEqual(calc, got)) return null;
-    if (Date.now() / 1000 - Number(p.get('auth_date')) > 86400) return null; // данные старше суток не принимаем
-    try { const u = JSON.parse(p.get('user')); return { uid: 'tg' + u.id, name: u.first_name }; } catch (e) { return null; }
+    if (calc.length !== got.length || !crypto.timingSafeEqual(calc, got)) return { why: 'bad_hash' };
+    if (Date.now() / 1000 - Number(p.get('auth_date')) > 86400) return { why: 'expired' }; // данные старше суток не принимаем
+    try { const u = JSON.parse(p.get('user')); return { uid: 'tg' + u.id, name: u.first_name }; } catch (e) { return { why: 'bad_hash' }; }
   }
   const x = req.headers['x-uid'];
-  return DEV && x ? { uid: String(x), name: 'Dev ' + x } : null;
+  return DEV && x ? { uid: String(x), name: 'Dev ' + x } : { why: init ? 'no_token' : 'no_init' };
 }
 
 /* ===== Геокодер (OpenStreetMap Nominatim; для большой нагрузки замените на платный) ===== */
@@ -55,7 +56,14 @@ const norm = x => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/[^
 async function nom(p) { if (gcache[p]) return gcache[p]; try { const j = await (await fetch('https://nominatim.openstreetmap.org/' + p, { headers: UA, signal: AbortSignal.timeout(4000) })).json(); gcache[p] = j; return j; } catch (e) { return null; } }
 const cityOf = a => (a && (a.city || a.town || a.village || a.municipality || a.county || a.state)) || '';
 async function geocode(q) { const j = await nom(`search?format=json&limit=1&addressdetails=1&accept-language=ru&q=${encodeURIComponent(q)}`); const r = j && j[0]; return r ? { lat: +r.lat, lng: +r.lon, city: cityOf(r.address) } : null; }
-async function reverse(lat, lng) { const j = await nom(`reverse?format=json&zoom=10&addressdetails=1&accept-language=ru&lat=${lat.toFixed(2)}&lon=${lng.toFixed(2)}`); return j && j.address ? cityOf(j.address) : ''; }
+async function reverse(lat, lng) {
+  const j = await nom(`reverse?format=json&zoom=10&addressdetails=1&accept-language=ru&lat=${lat.toFixed(2)}&lon=${lng.toFixed(2)}`), c = j && j.address ? cityOf(j.address) : '';
+  if (c) return c;
+  try { const k = await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=ru`, { signal: AbortSignal.timeout(4000) })).json(); return k.city || k.locality || ''; } catch (e) { return ''; } // запасной сервис
+}
+async function geoCity(q) { // поиск города по названию (запасной сервис, не требует ключа)
+  try { const j = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=ru&format=json`, { signal: AbortSignal.timeout(4000) })).json(), r = j.results && j.results[0]; return r ? { lat: r.latitude, lng: r.longitude, city: r.name } : null; } catch (e) { return null; }
+}
 const namesFor = u => { const ids = new Set(db.favs[u] || []); db.orders.filter(o => o.owner === u).forEach(o => o.workers.forEach(w => ids.add(w.id))); const r = {}; ids.forEach(i => r[i] = db.names[i]); return r; };
 const ord = id => db.orders.find(o => o.id === id);
 /* ===== Деньги: платежи, проводки, выплаты (суммы в целых рублях) ===== */
@@ -95,14 +103,29 @@ function applyPayoutStatus(po, st) {
     notify(po.uid, `Выплата ${po.amount} ₽ не прошла, деньги вернулись на баланс`, 'system'); admins(`Выплата ${po.amount} ₽ не прошла`, 'system');
   }
 }
+const curFee = () => db.settings.fee ?? FEE_PERCENT, curMin = () => db.settings.min ?? MIN_WITHDRAW;
+function settle(o, actor) { // закрыть заявку и начислить деньги исполнителям
+  o.status = 'done'; o.doneAt = Date.now();
+  o.workers.forEach(w => { const net = credit(w.id, o, (o.pay || 0) + (w.extraPay || 0), 'main'); notify(w.id, `Оплата ${net} ₽ за «${o.short}» начислена (после комиссии ${o.feePct ?? 0}%)`, actor); });
+}
+function cancelOrder(o, reason) { // отмена заявки администратором
+  if (!o || o.status === 'done' || o.status === 'cancelled') return false;
+  const paid = db.payments.some(p => p.orderId === o.id && p.status === 'succeeded');
+  o.status = 'cancelled'; o.cancelAt = Date.now(); o.cancelReason = reason || '';
+  db.payments.forEach(p => { if (p.orderId === o.id && p.status === 'pending') p.status = 'cancelled'; });
+  if (paid) { o.refundDue = o.total || 0; ledger({ orderId: o.id, type: 'refund_due', ref: 'cancel', amount: o.refundDue }); }
+  notify(o.owner, `Заявка «${o.short}» отменена администратором${reason ? ': ' + reason : ''}${paid ? '. Возврат оплаты оформит администратор' : ''}`, 'admin');
+  o.workers.forEach(w => notify(w.id, `Заявка «${o.short}» отменена администратором`, 'admin'));
+  return true;
+}
 const A = {
   role(u, b) { db.workers = db.workers.filter(x => x !== u); if (b.r === 'worker') db.workers.push(u); return { ok: true }; },
   async pay(u, b) {
     const d = b.draft || {}, s = (k, n) => String(d[k] || '').trim().slice(0, n);
     const o = { id: Date.now(), owner: u, desc: s('desc', 2000), short: s('short', 100), city: s('city', 80), address: s('address', 200), phone: s('phone', 40), hours: Number(d.hours) || 0, rate: Number(d.rate) || 0, need: Math.min(4, Math.max(1, parseInt(d.need) || 1)), status: 'open', workers: [] };
-    if (!o.desc || !o.short || !o.city || !o.address || !o.phone || !(o.rate > 0) || !(o.hours >= 0.5 && o.hours <= 24)) return { ok: false };
-    o.pay = Math.round(o.rate * o.hours); o.fee = Math.round(o.pay * FEE_PERCENT / 100); o.feePct = FEE_PERCENT; o.net = o.pay - o.fee; o.total = o.pay * o.need; // заказчик платит полную сумму, рабочий получает net // оплата рабочему и итог заказчика считаются на сервере
-    const g = await geocode(`${o.city}, ${o.address}`); if (g) { o.lat = g.lat; o.lng = g.lng; } o.cityKey = norm((g && g.city) || o.city);
+    if (!o.desc || !o.short || !o.city || !o.address || !o.phone || !(o.rate > 0) || !(o.hours >= 2 && o.hours <= 24)) return { ok: false };
+    o.pay = Math.round(o.rate * o.hours); const fp = curFee(); o.fee = Math.round(o.pay * fp / 100); o.feePct = fp; o.net = o.pay - o.fee; o.total = o.pay * o.need; // заказчик платит полную сумму, рабочий получает net // оплата рабочему и итог заказчика считаются на сервере
+    const g = (await geocode(`${o.city}, ${o.address}`)) || (await geoCity(o.city)); if (g) { o.lat = g.lat; o.lng = g.lng; } o.cityKey = norm((g && g.city) || o.city);
     if (PAY_ON) { o.status = 'awaiting_payment'; const p = newPayment({ kind: 'order', orderId: o.id, amount: o.total }); o.pid = p.id; db.orders.push(o); return { ok: true, id: o.id, pid: p.id }; } // заявка станет видна рабочим после оплаты
     db.orders.push(o); notify('w', `Новая заявка: ${o.short} — вы получите ${o.net} ₽ за ${o.hours} ч`, u); return { ok: true, id: o.id }; // без платёжной системы — публикуется сразу (заглушка)
   },
@@ -114,23 +137,27 @@ const A = {
     return { ok: true };
   },
   start(u, b) {
-    const o = ord(b.id), w = o && o.workers.find(x => x.id === u); if (!w || w.started) return { ok: false };
+    const o = ord(b.id), w = o && o.workers.find(x => x.id === u); if (!w || o.status === 'cancelled' || w.started) return { ok: false };
     w.started = Date.now(); notify(o.owner, `Смена началась: «${o.short}»`, u); return { ok: true };
   },
   finish(u, b) {
-    const o = ord(b.id), w = o && o.workers.find(x => x.id === u); if (!w || !w.started || w.finished) return { ok: false };
+    const o = ord(b.id), w = o && o.workers.find(x => x.id === u); if (!w || o.status === 'cancelled' || !w.started || w.finished) return { ok: false };
     w.finished = Date.now(); delete w.ext; notify(o.owner, `Рабочий закончил «${o.short}». Подтвердите конец смены`, u); return { ok: true };
   },
   confirm(u, b) {
     const o = ord(b.id);
-    if (!o || o.owner !== u || o.status === 'done' || !o.workers.length || !o.workers.every(w => w.finished)) return { ok: false };
-    o.status = 'done';
-    o.workers.forEach(w => { const net = credit(w.id, o, (o.pay || 0) + (w.extraPay || 0), 'main'); notify(w.id, `Оплата ${net} ₽ за «${o.short}» начислена (после комиссии ${o.feePct ?? 0}%)`, u); });
-    return { ok: true };
+    if (!o || o.owner !== u || o.status === 'done' || o.status === 'cancelled' || o.dispute || !o.workers.length || !o.workers.every(w => w.finished)) return { ok: false };
+    settle(o, u); return { ok: true };
+  },
+  dispute(u, b) { // спор по заявке: открывает заказчик или исполнитель, решает администратор
+    const o = ord(b.id);
+    if (!o || o.status === 'done' || o.status === 'cancelled' || o.dispute || !(o.owner === u || o.workers.some(w => w.id === u))) return { ok: false };
+    o.dispute = { by: u, t: Date.now(), reason: String(b.reason || 'Открыт пользователем').slice(0, 300) };
+    admins(`Открыт спор по заявке «${o.short}» (${db.names[u] || u})`, u); return { ok: true };
   },
   extend(u, b) { // рабочий просит продлить смену
     const o = ord(b.id), w = o && o.workers.find(x => x.id === u), h = Number(b.h);
-    if (!w || !w.started || w.finished || w.ext || !(h >= 0.5 && h <= 12)) return { ok: false };
+    if (!w || o.status === 'cancelled' || !w.started || w.finished || w.ext || !(h >= 0.5 && h <= 12)) return { ok: false };
     w.ext = { h, t: Date.now() };
     notify(o.owner, `${db.names[u] || 'Рабочий'} просит продлить «${o.short}» на ${h} ч. Доплата: ${Math.round(o.rate * h)} ₽`, u);
     return { ok: true };
@@ -146,8 +173,8 @@ const A = {
   },
   async loc(u, b) { // местоположение рабочего: координаты или город вручную
     let lat = Number(b.lat), lng = Number(b.lng), city = '';
-    if (b.city) { const g = await geocode(String(b.city).slice(0, 80)); if (!g) return { ok: false }; lat = g.lat; lng = g.lng; city = g.city || String(b.city); }
-    else { if (!isFinite(lat) || !isFinite(lng)) return { ok: false }; city = await reverse(lat, lng); }
+    if (b.city) { const q = String(b.city).slice(0, 80), g = (await geoCity(q)) || (await geocode(q)); if (!g) return { ok: false, err: 'Город не найден. Проверьте название.' }; lat = g.lat; lng = g.lng; city = g.city || String(b.city); }
+    else { if (!isFinite(lat) || !isFinite(lng)) return { ok: false, err: 'Не удалось получить координаты' }; city = await reverse(lat, lng); }
     db.locs[u] = { lat, lng, city, key: norm(city) }; return { ok: true };
   },
   fav(u, b) { // избранные рабочие (только те, кто работал у заказчика)
@@ -191,7 +218,7 @@ const A = {
     if (!PAY_ON) return { ok: false, err: 'Вывод станет доступен после подключения оплаты' };
     if (!d) return { ok: false, err: 'Сначала укажите реквизиты' };
     if (db.payouts.some(p => p.uid === u && (p.status === 'requested' || p.status === 'processing'))) return { ok: false, err: 'Предыдущая выплата ещё обрабатывается' };
-    if (amount < MIN_WITHDRAW) return { ok: false, err: `Минимум для вывода ${MIN_WITHDRAW} ₽` };
+    if (amount < curMin()) return { ok: false, err: `Минимум для вывода ${curMin()} ₽` };
     db.bal[u] = 0; db.payouts.push({ id: rid(), uid: u, amount, status: 'requested', t: Date.now() });
     admins(`Заявка на выплату ${amount} ₽ от ${db.names[u] || u}`, u); return { ok: true };
   },
@@ -222,12 +249,16 @@ const A = {
     if (isA) notify(tid, 'Ответ поддержки: ' + x, u);
     else {
       db.names[u] = name || u;
-      if (c.length === 1) c.push({ f: 'a', x: 'Спасибо за обращение! Администратор ответит вам здесь.', t: Date.now() });
+      if (c.length === 1) c.push({ f: 'a', x: 'Спасибо за обращение! Администратор ответит вам здесь.', t: Date.now(), bot: true });
       ADMINS.forEach(a => notify(a, `💬 Поддержка от ${db.names[u]}: ${x}`, u)); // админу в бот и в админ-панель
     }
     return { ok: true };
   }
 };
+
+let adminPanel = null;
+try { adminPanel = require('./admin')({ db, save, notify, A, settle, cancelOrder, BOT, fee: FEE_PERCENT, min: MIN_WITHDRAW, supabase: !!SB, payOn: PAY_ON, admins: ADMINS.length, isAdmin: u => ADMINS.includes(u) }); }
+catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; console.warn('admin.js не найден: админ-панель отключена'); }
 
 /* ===== Что видит конкретный пользователь ===== */
 function view(u, isA) {
@@ -236,7 +267,7 @@ function view(u, isA) {
     orders: db.orders.filter(o => o.status === 'open' || has(o)).map(o => has(o) ? o : { ...o, desc: '', phone: '' }),
     bal: { [u]: db.bal[u] || 0 }, loc: db.locs[u] || null, favs: db.favs[u] || [], earn: db.earn.filter(e => e.id === u),
     notes: db.notes.filter(n => n.to === u || n.to === 'w').slice(-100), seen: { [u]: db.seen[u] || 0 },
-    chat: isA ? db.chat : { [u]: db.chat[u] || [] }, names: isA ? db.names : namesFor(u), revenue: isA ? (db.revenue || 0) : 0, pay: { on: PAY_ON, min: MIN_WITHDRAW, fee: FEE_PERCENT },
+    chat: isA ? db.chat : { [u]: db.chat[u] || [] }, names: isA ? db.names : namesFor(u), revenue: isA ? (db.revenue || 0) : 0, pay: { on: PAY_ON, min: curMin(), fee: curFee() },
     payout: db.payout[u] ? { phone: db.payout[u].phone.slice(0, 2) + '•••••' + db.payout[u].phone.slice(-4), bankId: db.payout[u].bankId } : null,
     payouts: isA ? db.payouts.filter(p => p.status === 'requested' || p.status === 'processing') : db.payouts.filter(p => p.uid === u).slice(-10)
   };
@@ -244,9 +275,11 @@ function view(u, isA) {
 
 const server = http.createServer((req, res) => {
   const json = (c, o) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+  if (adminPanel && req.url.startsWith('/admin')) return adminPanel(req, res).catch(e => { console.error('admin:', e.message); try { json(500, { ok: false }); } catch (x) {} });
   if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(path.join(__dirname, 'index.html')));
   }
+  if (req.method === 'GET' && req.url === '/health') return json(200, { ok: true, bot: !!BOT, webapp: !!WEBAPP, adminPanel: !!adminPanel, supabase: !!SB, admins: ADMINS.length, payments: PAY_ON, dev: DEV });
   if (req.method === 'POST' && req.url === '/api/provider/webhook') { // вебхук провайдера (без авторизации Telegram, но с проверкой подписи)
     if (!PAY_ON) return json(404, { ok: false });
     let raw = ''; req.on('data', c => { raw += c; if (raw.length > 1e5) req.destroy(); });
@@ -268,7 +301,9 @@ const server = http.createServer((req, res) => {
       } catch (e) { console.error('webhook:', e.message); json(e.status === 400 ? 400 : 500, { ok: false }); }
     });
   }
-  const me = who(req); if (!me) return json(401, { ok: false });
+  const me = who(req);
+  if (!me.uid) { if (!lastWarn[me.why] || Date.now() - lastWarn[me.why] > 30000) { lastWarn[me.why] = Date.now(); console.warn('Отказ в доступе (401):', me.why, '— no_init: открыто не через Telegram; bad_hash: BOT_TOKEN от другого бота; no_token: BOT_TOKEN не задан'); } return json(401, { ok: false, why: me.why }); }
+  if (db.blocked[me.uid]) return json(403, { ok: false, why: 'blocked' });
   const isA = ADMINS.includes(me.uid), now = Date.now(), hh = hits[me.uid] = (hits[me.uid] || []).filter(t => now - t < 60000); hh.push(now);
   if (hh.length > 120) return json(429, { ok: false, err: 'Слишком много запросов' });
   if (req.method === 'GET' && req.url === '/api/db') return json(200, { db: view(me.uid, isA), admin: isA });
@@ -281,18 +316,26 @@ const server = http.createServer((req, res) => {
   }
   json(404, { ok: false });
 });
-init().then(() => server.listen(PORT, () => console.log('Сервер запущен на порту ' + PORT))).catch(e => { console.error(e.message); process.exit(1); });
+init().then(() => server.listen(PORT, () => console.log('Сервер запущен на порту ' + PORT, '| админов:', ADMINS.length, '| Supabase:', !!SB, '| оплата:', PAY_ON))).catch(e => { console.error(e.message); process.exit(1); });
 
 /* ===== Бот: на /start присылает кнопку открытия приложения ===== */
 async function poll(off = 0) {
   try {
     const r = await api('getUpdates', { timeout: 30, offset: off });
+    if (!r.ok) { console.error('getUpdates:', r.description); await new Promise(x => setTimeout(x, 5000)); }
     for (const u of r.result || []) {
-      off = u.update_id + 1;
-      if (u.message?.text?.startsWith('/start'))
-        await api('sendMessage', { chat_id: u.message.chat.id, text: 'Добро пожаловать! Нажмите кнопку, чтобы открыть приложение. Уведомления будут приходить сюда.', reply_markup: { inline_keyboard: [[{ text: 'Открыть', web_app: { url: WEBAPP } }]] } });
+      off = u.update_id + 1; const m = u.message, t = (m && m.text) || '';
+      if (t.startsWith('/id')) await api('sendMessage', { chat_id: m.chat.id, text: 'Ваш Telegram ID: ' + m.from.id + '\nДобавьте его в переменную ADMIN_IDS на сервере, чтобы получить доступ к админ-разделу.' });
+      else if (t.startsWith('/start')) await api('sendMessage', { chat_id: m.chat.id, text: 'Добро пожаловать в ТрудПро! Нажмите кнопку, чтобы открыть приложение. Уведомления будут приходить сюда.', reply_markup: { inline_keyboard: [[{ text: 'Открыть', web_app: { url: WEBAPP } }]] } });
     }
-  } catch (e) { await new Promise(r => setTimeout(r, 3000)); }
+  } catch (e) { console.error('poll:', e.message); await new Promise(x => setTimeout(x, 3000)); }
   setImmediate(() => poll(off));
 }
-if (BOT && WEBAPP) poll();
+if (BOT && WEBAPP) (async () => {
+  try {
+    console.log('deleteWebhook:', (await api('deleteWebhook', {})).ok); // чтобы не мешал старый вебхук
+    const r = await api('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Открыть', web_app: { url: WEBAPP } } }); // кнопка меню всегда ведёт на этот сервер
+    console.log('Кнопка меню:', r.ok ? 'указывает на ' + WEBAPP : r.description);
+  } catch (e) { console.error('Настройка бота:', e.message); }
+  poll();
+})(); else console.warn('BOT_TOKEN или WEBAPP_URL не заданы: бот не отвечает на /start, кнопка меню не настроена');
