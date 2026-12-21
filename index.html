@@ -163,11 +163,13 @@ const navHtml = d => {
 };
 
 /* ===== Экраны ===== */
-const wCard = o => { const inv = (o.invited || []).includes(uid); return `<div class="card ocard tap" onclick="go('w-order',${o.id})"><div class="thumb">${ico(o)}</div><div class="oc"><div><span class="pill gr">● Набор: ${o.workers.length} из ${o.need}</span>${inv ? ' <span class="pill ac">⭐ Приглашение</span>' : ''}</div><b>${esc(o.short)}</b><div class="hint">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint">🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч · комиссия ${esc(o.feePct ?? 0)}%</div><div class="row" style="margin-top:6px"><b class="price">${fmt(netOf(o))} ₽</b>${inv ? `<button class="btn s sec" onclick="event.stopPropagation();go('w-order',${o.id})">Подробнее</button>` : `<button class="btn s" onclick="event.stopPropagation();quickTake(${o.id})">Взять заявку</button>`}</div></div></div>`; };
+const wCard = o => { const inv = (o.invited || []).includes(uid); return `<div class="card ocard tap" onclick="go('w-order',${o.id})"><div class="thumb">${ico(o)}</div><div class="oc"><div><span class="pill gr">● Набор: ${o.workers.length} из ${o.need}</span>${inv ? ' <span class="pill ac">⭐ Приглашение</span>' : ''}</div><b>${esc(o.short)}</b><div class="hint">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint">🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч · комиссия ${esc(o.feePct ?? 0)}%</div><div class="row" style="margin-top:6px"><b class="price">${fmt(netOf(o))} ₽</b>${inv ? `<button class="btn s sec" onclick="event.stopPropagation();go('w-order',${o.id})">Подробнее</button>` : `<button class="btn s" ${busy() ? 'style="opacity:.5"' : ''} onclick="event.stopPropagation();quickTake(${o.id})">Взять заявку</button>`}</div></div></div>`; };
 const cCard = o => `<div class="card ocard tap" onclick="go('c-order',${o.id})"><div class="thumb">${ico(o)}</div><div class="oc"><div><span class="pill ac">👥 ${o.workers.length}/${o.need}</span></div><b>${esc(o.short)}</b><div class="hint">${stat(o)}</div><div class="hint">🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч</div><b class="price">${fmt(o.total)} ₽</b></div></div>`;
 const msgs = (d, tid) => (d.chat[tid] || []).map(m => `<div class="m ${(isAdmin ? m.f === 'a' : m.f === 'u') ? 'me' : ''}">${esc(m.x)}<div class="hint" style="opacity:.7;font-size:11px">${hm(m.t)}</div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Напишите нам — администратор ответит здесь</p>';
 
 const netOf = o => o.net ?? o.pay;
+const BUSYMSG = 'У вас уже есть активная заявка. Завершите её, чтобы взять новую.';
+const busy = () => (load().orders || []).some(o => !fin(o) && o.workers.some(w => w.id === uid && !w.finished));
 const disputeBtn = o => fin(o) ? '' : o.dispute ? '<div class="note" style="text-align:center">⚖️ Спор открыт, решение примет администратор</div>' : `<button class="btn sec" onclick="openDispute(${o.id})">⚖️ Открыть спор</button>`;
 const fmt = n => Number(n || 0).toLocaleString('ru-RU');
 const ago = t => { const m = Math.floor((Date.now() - t) / 6e4); return m < 1 ? 'только что' : m < 60 ? m + ' мин назад' : m < 1440 ? Math.floor(m / 60) + ' ч назад' : Math.floor(m / 1440) + ' дн назад'; };
@@ -328,7 +330,7 @@ const P = {
       <div id="msgs">${msgs(d, tid)}</div><div class="cin"><input id="ci" placeholder="Сообщение" onkeydown="if(event.key==='Enter')send('${tid}')"><button class="btn s" onclick="send('${tid}')">➤</button></div>`;
   },
   'a-inbox'(d) {
-    return `<div class="hero ac"><div class="sub">Доход платформы (комиссия)</div><div class="big">${(d.revenue || 0).toLocaleString('ru-RU')} ₽</div></div>${payoutsBlock(d)}<h2 style="margin-bottom:12px">Обращения</h2>` + (Object.keys(d.chat).map(k => { const m = d.chat[k].slice(-1)[0]; return `<div class="card tap" onclick="go('chat','${k}')"><b>${esc((d.names || {})[k] || k)}</b><div class="hint">${esc(m.x).slice(0, 60)}</div></div>`; }).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Обращений пока нет</p>');
+    return `${payoutsBlock(d)}<h2 style="margin-bottom:12px">Обращения</h2>` + (Object.keys(d.chat).map(k => { const m = d.chat[k].slice(-1)[0]; return `<div class="card tap" onclick="go('chat','${k}')"><b>${esc((d.names || {})[k] || k)}</b><div class="hint">${esc(m.x).slice(0, 60)}</div></div>`; }).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Обращений пока нет</p>');
   }
 };
 
@@ -351,9 +353,16 @@ function drawMap(d) {
 }
 function markers(d) {
   if (!LAYER) return;
-  const list = cityOrders(d), sig = list.map(o => o.id + ':' + o.workers.length).join();
+  const list = cityOrders(d), loc = d.loc, sig = list.map(o => [o.id, o.workers.length, o.lat, o.lng].join(':')).join();
   if (LAYER._sig === sig) return; LAYER._sig = sig; LAYER.clearLayers();
-  list.filter(o => o.lat != null).forEach(o => L.marker([o.lat, o.lng]).addTo(LAYER).bindPopup(`<b>${esc(o.short)}</b><br>${esc(netOf(o))} ₽ · ${o.workers.length}/${o.need}<br><a href="#" onclick="go('w-order',${o.id});return false">Открыть</a>`));
+  const groups = {}, pts = [];
+  list.forEach(o => { const lat = o.lat ?? loc.lat, lng = o.lng ?? loc.lng, k = lat.toFixed(4) + ',' + lng.toFixed(4); (groups[k] = groups[k] || []).push({ o, lat, lng }); });
+  Object.values(groups).forEach(g => g.forEach((x, i) => { // заявки с одинаковыми координатами раскладываются кружком, чтобы видеть все
+    const n = g.length, r = n > 1 ? 0.0004 + 0.00012 * n : 0, a = 2 * Math.PI * i / n, lat = x.lat + r * Math.sin(a), lng = x.lng + r * Math.cos(a) / Math.cos(x.lat * Math.PI / 180);
+    pts.push([lat, lng]);
+    L.marker([lat, lng]).addTo(LAYER).bindPopup(`<b>${esc(x.o.short)}</b><br>${esc(netOf(x.o))} ₽ · ${x.o.workers.length}/${x.o.need}<br>📍 ${esc(x.o.address)}${x.o.geo === 'addr' ? '' : '<br><i>Примерное положение (по городу)</i>'}<br><a href="#" onclick="go('w-order',${x.o.id});return false">Открыть</a>`);
+  }));
+  if (!LAYER._fit && pts.length && MAP) { MAP.fitBounds(L.latLngBounds([...pts, [loc.lat, loc.lng]]), { padding: [30, 30], maxZoom: 15 }); LAYER._fit = true; } // показать все заявки
 }
 function geo() {
   geo.denied = false;
@@ -384,18 +393,23 @@ const payOne = d => Math.round(d.rate * d.hours), payAll = d => payOne(d) * d.ne
 function check() {
   ['desc', 'short', 'city', 'address', 'phone', 'hours', 'rate', 'need'].forEach(k => draft[k] = $('#' + k).value.trim());
   draft.need = Math.min(4, Math.max(1, parseInt(draft.need) || 1));
+  if (!draft.cid) draft.cid = Math.random().toString(36).slice(2) + Date.now().toString(36); // защита от дублей заявки
   const h = parseFloat(String(draft.hours).replace(',', '.')), r = parseFloat(String(draft.rate).replace(',', '.'));
   if (['desc', 'short', 'city', 'address', 'phone'].some(k => !draft[k])) return alert('Заполните все поля');
   if (!(h >= 2 && h <= 24)) return alert('Оформление возможно минимально от двух часов (максимум 24)');
   if (!(r > 0)) return alert('Укажите ставку за час');
   draft.hours = h; draft.rate = r; checked = false; go('c-check');
 }
+let paying = false;
 async function pay() {
-  const j = await act('pay', { draft });
-  if (!j.ok) { alert('Не удалось создать заявку'); return go('c-check'); }
-  draft = {}; checked = false;
-  if (j.pid) return startCheckout(j.pid); // оплата подключена: открываем страницу оплаты
-  go('list');                            // иначе заявка уже опубликована (заглушка)
+  if (paying) return; paying = true; // повторные нажатия игнорируются
+  try {
+    const j = await act('pay', { draft });
+    if (!j.ok) { alert('Не удалось создать заявку'); return go('c-check'); }
+    draft = {}; checked = false;
+    if (j.pid) return startCheckout(j.pid); // оплата подключена: открываем страницу оплаты
+    go('list');                            // иначе заявка уже опубликована (заглушка)
+  } finally { paying = false; }
 }
 async function startCheckout(pid) {
   waitPid = pid;
@@ -418,12 +432,14 @@ async function openDispute(id) {
   const j = await act('dispute', { id }); if (j.ok) { alert('Спор открыт. Опишите ситуацию в разделе «Поддержка».'); go('chat'); }
 }
 async function quickTake(id) {
+  if (busy()) return alert(BUSYMSG);
   const ok = tg?.showConfirm ? await new Promise(r => tg.showConfirm('Взять заявку?', r)) : confirm('Взять заявку?');
   if (ok) take(id);
 }
 async function take(id) {
+  if (busy()) return alert(BUSYMSG);
   const j = await act('take', { id });
-  if (!j.ok) { alert('Заявка уже закрыта'); return go('list'); }
+  if (!j.ok) { alert(j.err || 'Заявка уже закрыта'); return go('list'); }
   go('w-shift', id);
 }
 const start = id => act('start', { id });

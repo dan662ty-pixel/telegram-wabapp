@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ТрудПро — Админ-панель</title>
+<style>
+:root{--bg:#f3f5fb;--card:#fff;--tx:#10172e;--hint:#7b84a0;--ln:#e8ecf5;--bl:#2f6bff;--gr:#16b273;--pu:#7c4dff;--or:#ff9a2e;--rd:#ef4444;--nav:#101a36}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--tx);font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif}
+button{font:inherit;border:0;cursor:pointer;background:none;color:inherit}
+input,select,textarea{font:inherit;border:1px solid var(--ln);background:#fff;border-radius:10px;padding:9px 12px;outline:0;color:var(--tx)}
+#login{min-height:100vh;display:grid;place-items:center}
+#login form{background:#fff;border-radius:20px;padding:32px;width:340px;box-shadow:0 10px 40px rgba(16,26,54,.1)}
+#login h1{font-size:28px}#login p{color:var(--hint);margin:4px 0 18px}#login input{width:100%;margin-bottom:12px}
+.btn{background:var(--bl);color:#fff;border-radius:10px;padding:9px 16px;font-weight:600}.btn.w{width:100%;padding:12px}
+.btn.s{padding:5px 10px;font-size:12px;border-radius:8px}.btn.g{background:var(--gr)}.btn.r{background:#fee;color:var(--rd)}.btn.l{background:#eef2ff;color:var(--bl)}
+#app{display:flex;min-height:100vh}
+aside{width:236px;background:linear-gradient(180deg,#101a36,#0b1329);color:#c9d2ee;padding:22px 14px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;flex:none}
+.brand{color:#fff;font-size:30px;font-weight:800;padding:0 10px}.sub{padding:0 10px 18px;color:#8a95b8;font-size:13px}
+.ni{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;text-align:left;width:100%}
+.ni:hover{background:rgba(255,255,255,.06)}.ni.on{background:var(--bl);color:#fff}.ni span:nth-child(2){flex:1}
+.cnt{background:rgba(255,255,255,.14);border-radius:10px;padding:1px 8px;font-size:12px}
+.side-st{margin-top:auto;background:rgba(255,255,255,.07);border-radius:12px;padding:12px;font-size:13px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--gr);margin-right:6px}
+main{flex:1;padding:22px 26px;min-width:0}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}.top .t{flex:1;min-width:220px}
+h1.pt{font-size:26px;font-weight:800}.hint{color:var(--hint);font-size:13px}
+.chip{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:8px 12px;display:flex;align-items:center;gap:8px}
+.chip.ok{background:#e4f8ee;border-color:#e4f8ee;color:#0b8a57;font-weight:600}
+.bell{position:relative;font-size:20px}.bell b{position:absolute;top:-6px;right:-8px;background:var(--rd);color:#fff;border-radius:9px;font-size:11px;padding:0 5px}
+.grid{display:grid;gap:16px;margin-bottom:16px}.g4{grid-template-columns:repeat(4,1fr)}.g3{grid-template-columns:2.3fr 1.1fr 1fr}.g2{grid-template-columns:1.7fr 1fr}.gs{grid-template-columns:1fr 1.6fr}
+.card{background:var(--card);border-radius:18px;padding:18px;box-shadow:0 2px 14px rgba(16,26,54,.05);min-width:0}
+.card h3{font-size:16px;font-weight:800;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center}
+.kpi{display:flex;gap:12px;align-items:flex-end;position:relative}.ic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-style:normal;font-size:22px;flex:none;align-self:flex-start}
+.ic.b{background:#e8efff}.ic.g{background:#e1f7ec}.ic.p{background:#efe8ff}.ic.o{background:#fff0dd}
+.kb{flex:1;min-width:0}.kt{color:var(--hint)}.kv{font-size:30px;font-weight:800}.ks{color:var(--hint);font-size:12px}
+small.up{color:var(--gr);font-size:13px;font-weight:600}small.dn{color:var(--rd);font-size:13px;font-weight:600}
+.pill{display:inline-block;padding:3px 10px;border-radius:8px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.bl{background:#e8efff;color:var(--bl)}.pill.gr{background:#e1f7ec;color:#0b8a57}.pill.or{background:#fff0dd;color:#c46a00}.pill.rd{background:#fee;color:var(--rd)}.pill.pu{background:#efe8ff;color:var(--pu)}.pill.gy{background:#eef0f6;color:var(--hint)}
+.seg{display:inline-flex;gap:6px}.seg button{padding:5px 12px;border-radius:10px;background:#f1f3f9;color:var(--hint);font-size:13px}.seg button.on{background:var(--bl);color:#fff}
+.leg{display:flex;gap:16px;justify-content:flex-end;color:var(--hint);font-size:13px}.leg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.fr{display:flex;gap:12px;align-items:center;padding:9px 0}.fr .ic{width:42px;height:42px;font-size:19px;border-radius:50%}.fr b{font-size:17px;display:block}
+.tl{position:relative;padding-left:20px}.tl:before{content:"";position:absolute;left:5px;top:8px;bottom:8px;width:2px;background:var(--ln)}
+.ev{position:relative;padding:0 0 14px}.ev:before{content:"";position:absolute;left:-19px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--c,#2f6bff);border:2px solid #fff}
+.ev.g{--c:#16b273}.ev.p{--c:#7c4dff}.ev.o{--c:#ff9a2e}.ev.x{--c:#b6bdd3}.ev .tm{color:var(--hint);margin-right:8px}
+table{width:100%;border-collapse:collapse}th{color:var(--hint);font-weight:500;text-align:left;font-size:12px;padding:8px 6px;border-bottom:1px solid var(--ln)}td{padding:10px 6px;border-bottom:1px solid #f1f3f9;vertical-align:middle}
+.tw{overflow-x:auto}.act{display:flex;gap:6px;flex-wrap:wrap}
+.att{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #f1f3f9;cursor:pointer}.att:last-child{border:0}.att b{display:block}.att .n{margin-left:auto;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;font-weight:700}
+.n.r{background:#fcd9d9;color:var(--rd)}.n.o{background:#ffe9c7;color:#c46a00}.n.b{background:#dde6ff;color:var(--bl)}
+.tools{display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;align-items:center}.tools input{min-width:220px}
+.chat{display:flex;flex-direction:column;height:430px}.msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:4px}
+.m{max-width:75%;padding:8px 12px;border-radius:14px 14px 14px 4px;background:#f1f3f9;white-space:pre-wrap;word-break:break-word}.m.a{align-self:flex-end;background:var(--bl);color:#fff;border-radius:14px 14px 4px 14px}
+.cl{padding:10px;border-radius:12px;cursor:pointer;border:1px solid transparent}.cl:hover,.cl.on{background:#f1f5ff}.cl.un{border-color:#ffd9a8;background:#fff8ee}
+#toast{position:fixed;right:20px;bottom:20px;background:var(--tx);color:#fff;border-radius:12px;padding:12px 16px;opacity:0;transition:.3s;pointer-events:none}#toast.show{opacity:1}
+@media(max-width:1180px){.g4{grid-template-columns:1fr 1fr}.g3,.g2,.gs{grid-template-columns:1fr}}
+@media(max-width:860px){#app{flex-direction:column}aside{width:auto;height:auto;flex-direction:row;overflow-x:auto;padding:8px;position:static}.brand,.sub,.side-st{display:none}.ni{width:auto;white-space:nowrap}main{padding:14px}.g4{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="login" hidden><form id="lf"><h1>ТрудПро</h1><p>Админ-панель. Введите пароль.</p><input id="pw" type="password" placeholder="Пароль" autocomplete="current-password" required><button class="btn w">Войти</button><div id="le" class="hint" style="color:var(--rd);margin-top:10px"></div></form></div>
+<div id="app" hidden>
+  <aside><div class="brand">ТрудПро</div><div class="sub">Админ-панель</div><nav id="nav"></nav>
+    <div class="side-st"><span class="dot"></span><b>Система работает</b><div class="hint" id="upd" style="margin-top:4px"></div></div>
+    <button class="ni" id="out">↪ Выйти</button></aside>
+  <main><div class="top"><div class="t"><h1 class="pt" id="pt"></h1><div class="hint" id="ps"></div></div>
+    <select id="days" class="chip"><option value="7">Последние 7 дней</option><option value="30">Последние 30 дней</option><option value="90">Последние 90 дней</option></select>
+    <div class="chip ok"><span class="dot"></span>Система работает</div><button class="bell" id="bell">🔔<b id="bn" hidden></b></button><div class="chip"><b style="background:#101a36;color:#fff;border-radius:50%;width:30px;height:30px;display:grid;place-items:center">A</b>Администратор</div></div>
+    <div id="view"></div></main>
+</div>
+<div id="toast"></div>
+<script>
+const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => Number(n || 0).toLocaleString('ru-RU'), rub = n => '₽ ' + fmt(n), hm = t => new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+let page = 'dashboard', days = 7, state = { f: 'all', q: '', uf: 'all', chat: null }, timer = null;
+const PAGES = { dashboard: ['Панель управления', 'Обзор работы сервиса и ключевые показатели'], orders: ['Заказы', 'Все заявки сервиса и управление ими'], users: ['Пользователи', 'Заказчики и исполнители'], workers: ['Исполнители и уровни', 'Опыт, заработок и уровень исполнителей'], shifts: ['Смены', 'Идущие смены и смены, ожидающие подтверждения'], finance: ['Финансы', 'Оборот, комиссия, выплаты и возвраты'], support: ['Поддержка и споры', 'Обращения пользователей и спорные заказы'], notify: ['Уведомления и рассылки', 'Сообщения пользователям в приложении и Telegram'], settings: ['Настройки сервиса', 'Комиссия и лимиты'] };
+const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 3000); };
+async function api(n, qs = '') { const r = await fetch('/admin/api/' + n + qs, { credentials: 'same-origin' }); if (r.status === 401) { showLogin(); throw 0; } return r.json(); }
+async function act(a, p = {}) { const r = await fetch('/admin/api/act', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-admin': '1' }, body: JSON.stringify({ a, ...p }) }); if (r.status === 401) { showLogin(); return { ok: false }; } return r.json(); }
+function showLogin() { $('#app').hidden = true; $('#login').hidden = false; }
+$('#lf').onsubmit = async e => { e.preventDefault(); const r = await fetch('/admin/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: $('#pw').value }) }), j = await r.json().catch(() => ({})); if (j.ok) { $('#pw').value = ''; $('#login').hidden = true; $('#app').hidden = false; go('dashboard'); } else $('#le').textContent = j.err || 'Ошибка входа'; };
+$('#out').onclick = async () => { await fetch('/admin/api/logout', { method: 'POST', headers: { 'x-admin': '1' } }); showLogin(); };
+
+/* ----- графика ----- */
+const spark = (a, c) => { const mx = Math.max(...a, 1), w = 110, h = 44, p = a.map((v, i) => [(i / (a.length - 1 || 1) * w).toFixed(1), (h - 4 - v / mx * (h - 10)).toFixed(1)]), l = p.map(q => q.join(',')).join(' ');
+  return `<svg viewBox="0 0 ${w} ${h}" width="110" height="44" style="flex:none"><polygon points="0,${h} ${l} ${w},${h}" fill="${c}" opacity=".12"/><polyline points="${l}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/></svg>`; };
+function chart(o, f, from) {
+  const W = 640, H = 250, L = 38, B = 28, T = 10, R = 10, n = o.length, mx = Math.max(...o, 4), mf = Math.max(...f, 1), X = i => L + (n === 1 ? 0 : i * (W - L - R) / (n - 1)), Y = (v, m) => T + (H - T - B) * (1 - v / m);
+  const path = (a, m) => a.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v, m).toFixed(1)).join(' ');
+  let g = ''; for (let i = 0; i <= 4; i++) { const y = Y(mx * i / 4, mx); g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="#eef1f8"/><text x="${L - 6}" y="${y + 4}" font-size="11" fill="#7b84a0" text-anchor="end">${Math.round(mx * i / 4)}</text>`; }
+  const step = Math.max(1, Math.round(n / 7)); for (let i = 0; i < n; i += step) { const d = new Date(from + i * 864e5); g += `<text x="${X(i)}" y="${H - 8}" font-size="11" fill="#7b84a0" text-anchor="middle">${d.getDate()}.${String(d.getMonth() + 1).padStart(2, '0')}</text>`; }
+  const dots = (a, m, c, nm) => n <= 31 ? a.map((v, i) => `<circle cx="${X(i)}" cy="${Y(v, m)}" r="3.5" fill="${c}"><title>${nm}: ${fmt(v)}</title></circle>`).join('') : '';
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6bff" stop-opacity=".25"/><stop offset="1" stop-color="#2f6bff" stop-opacity="0"/></linearGradient></defs>${g}
+    <path d="${path(o, mx)} L${X(n - 1)},${Y(0, 1)} L${X(0)},${Y(0, 1)}Z" fill="url(#ga)"/><path d="${path(o, mx)}" fill="none" stroke="#2f6bff" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="${path(f, mf)}" fill="none" stroke="#16b273" stroke-width="2.5" stroke-linejoin="round"/>${dots(o, mx, '#2f6bff', 'Заказы')}${dots(f, mf, '#16b273', 'Комиссия, ₽')}</svg>`;
+}
+const dl = (d, bad) => d == null ? '' : `<small class="${(d >= 0) !== !!bad ? 'up' : 'dn'}">${d >= 0 ? '↑ +' : '↓ '}${d}%</small>`;
+const sc = s => ({ 'В работе': 'bl', 'Завершён': 'gr', 'Отменён': 'rd', 'Спор': 'pu', 'Ожидает людей': 'or', 'Ждёт подтверждения': 'or', 'Ждёт оплаты': 'gy', 'Ждёт начала': 'bl' }[s] || 'gy');
+
+/* ----- кнопки действий ----- */
+const B = (a, id, text, cls, extra = '') => `<button class="btn s ${cls || ''}" data-a="${a}" data-id="${esc(id)}" ${extra}>${text}</button>`;
+function orderActs(o) {
+  const fin = o.raw === 'done' || o.raw === 'cancelled', h = [];
+  if (!fin && o.raw !== 'awaiting_payment' && o.workers.length) h.push(B('order_settle', o.id, 'Закрыть смену', 'g', 'data-conf="Закрыть смену и начислить деньги исполнителям?"'));
+  if (!fin) h.push(B('order_cancel', o.id, 'Отменить', 'r', 'data-prompt="Причина отмены (увидят пользователи):"'));
+  if (o.dispute) h.push(B('dispute_clear', o.id, 'Снять спор', 'l'));
+  if (o.refundDue) h.push(B('order_refunded', o.id, 'Возврат выполнен: ' + rub(o.refundDue), 'l', 'data-conf="Подтвердите, что возврат оплаты клиенту уже выполнен через платёжную систему."'));
+  return `<div class="act">${h.join('') || '<span class="hint">—</span>'}</div>`;
+}
+const ordTable = l => `<div class="tw"><table><tr><th>№</th><th>Услуга</th><th>Адрес</th><th>Сумма</th><th>Люди</th><th>Заказчик</th><th>Статус</th><th>Действия</th></tr>${l.map(o => `<tr><td><b>№${o.n}</b></td><td>${esc(o.short)}</td><td>${esc(o.city)}, ${esc(o.address)}</td><td>${rub(o.total)}</td><td>${o.workers.length}/${o.need}${o.workers.length ? '<div class="hint">' + o.workers.map(w => esc(w.name)).join(', ') + '</div>' : ''}</td><td>${esc(o.owner)}</td><td><span class="pill ${sc(o.status)}">${o.status}</span>${o.cancelReason ? '<div class="hint">' + esc(o.cancelReason) + '</div>' : ''}${o.dispute ? '<div class="hint">⚖️ ' + esc(o.dispute.reason || 'спор') + '</div>' : ''}</td><td>${orderActs(o)}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">Ничего не найдено</td></tr>'}</table></div>`;
+
+/* ----- страницы ----- */
+const V = {
+  async dashboard() {
+    const d = await api('dashboard', '?days=' + days), k = d.kpi, a = d.attention;
+    const card = (c, i, t, o, s, col, bad) => `<div class="card kpi"><i class="ic ${c}">${i}</i><div class="kb"><span class="kt">${t}</span><div class="kv">${fmt(o.total)} ${dl(o.delta, bad)}</div><span class="ks">${s}</span></div>${spark(o.spark, col)}</div>`;
+    const fr = (c, i, t, v, x) => `<div class="fr"><i class="ic ${c}">${i}</i><div><span class="hint">${t}</span><b>${rub(v)} ${x || ''}</b></div></div>`;
+    $('#bn').hidden = !d.bell; $('#bn').textContent = d.bell; badges(d.badges);
+    return `<div class="grid g4">${card('b', '📋', 'Новые заявки', k.orders, 'За выбранный период', '#2f6bff')}${card('g', '▶️', 'Активные смены', k.active, 'Сейчас выполняются', '#16b273')}${card('p', '✅', 'Завершённые заказы', k.done, 'За период', '#7c4dff')}${card('o', '⚠️', 'Отмены', k.cancel, 'Требуют внимания', '#ff9a2e', 1)}</div>
+    <div class="grid g3"><div class="card"><h3>📊 Динамика заказов и комиссии <span class="seg">${[7, 30, 90].map(x => `<button class="${days === x ? 'on' : ''}" data-days="${x}">${x} дней</button>`).join('')}</span></h3><div class="leg"><span><i style="background:#2f6bff"></i>Заказы</span><span><i style="background:#16b273"></i>Комиссия</span></div>${chart(d.chart.orders, d.chart.fee, d.chart.from)}</div>
+      <div class="card"><h3>💼 Финансы платформы</h3>${fr('b', '👛', 'Оборот заказов', d.fin.turn.total, dl(d.fin.turn.delta))}${fr('g', '％', 'Комиссия сервиса', d.fin.fee.total, dl(d.fin.fee.delta))}${fr('o', '🕒', 'Ожидают подтверждения', d.fin.waiting)}${fr('p', '💳', 'Ожидают выплаты', d.fin.payouts)}</div>
+      <div class="card"><h3>⚡ Последняя активность</h3><div class="tl">${d.activity.map(e => `<div class="ev ${e.c}"><span class="tm">${hm(e.t)}</span><b>${esc(e.title)}</b> ${e.tag ? `<span class="pill gy" style="float:right">${esc(e.tag)}</span>` : ''}<div class="hint">${esc(e.sub)}</div></div>`).join('') || '<span class="hint">Пока нет событий</span>'}</div></div></div>
+    <div class="grid g2"><div class="card"><h3>🧾 Последние заказы <a class="hint" href="#" data-go="orders" style="color:var(--bl)">Все заказы →</a></h3><div class="tw"><table><tr><th>№</th><th>Услуга</th><th>Адрес</th><th>Сумма</th><th>Статус</th></tr>${d.recent.map(o => `<tr><td><b>№${o.n}</b></td><td>${esc(o.short)}</td><td>${esc(o.address)}</td><td>${rub(o.total)}</td><td><span class="pill ${sc(o.status)}">${o.status}</span></td></tr>`).join('') || '<tr><td colspan="5" class="hint">Заказов пока нет</td></tr>'}</table></div></div>
+      <div class="card"><h3>⚠️ Требуют внимания</h3>${[['⚖️', 'Спорные заказы', 'Требуется решение администратора', a.disputes, 'r', 'support'], ['💬', 'Обращения в поддержку', 'Новые сообщения', a.support, 'o', 'support'], ['⏱', 'Смены без подтверждения', 'Ожидают подтверждения', a.unconfirmed, 'o', 'orders:attention'], ['👥', 'Заявки без исполнителей', 'Ожидают отклика более 30 минут', a.noWorkers, 'b', 'orders:attention']].map(([i, t, s, n, c, g]) => `<div class="att" data-go="${g}"><span style="font-size:22px">${i}</span><div><b>${t}</b><span class="hint">${s}</span></div><span class="n ${c}">${n}</span></div>`).join('')}</div></div>`;
+  },
+  async orders() {
+    const d = await api('orders', `?f=${state.f}&q=${encodeURIComponent(state.q)}`), tabs = [['all', 'Все'], ['active', 'Активные'], ['attention', 'Требуют внимания'], ['done', 'Завершённые'], ['cancelled', 'Отменённые']];
+    return `<div class="tools"><span class="seg">${tabs.map(([k, t]) => `<button class="${state.f === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}</span><input id="q" placeholder="Поиск: услуга, адрес, заказчик, №" value="${esc(state.q)}"></div><div class="card">${ordTable(d.orders)}</div>`;
+  },
+  async shifts() {
+    const d = await api('orders', '?f=shifts');
+    return `<div class="card"><div class="tw"><table><tr><th>№</th><th>Услуга</th><th>Исполнители</th><th>Смена</th><th>Статус</th><th>Действия</th></tr>${d.orders.map(o => `<tr><td><b>№${o.n}</b></td><td>${esc(o.short)}<div class="hint">${esc(o.city)}, ${esc(o.address)}</div></td><td>${o.workers.map(w => `<div>${esc(w.name)} ${w.finished ? '<span class="pill gr">закончил</span>' : w.started ? '<span class="pill bl">на смене</span>' : '<span class="pill gy">ждёт</span>'}</div>`).join('')}</td><td>${o.workers.filter(w => w.started && !w.finished).map(w => `<div data-t="${w.started}">${tm(w.started)}</div>`).join('') || '—'}</td><td><span class="pill ${sc(o.status)}">${o.status}</span></td><td>${orderActs(o)}</td></tr>`).join('') || '<tr><td colspan="6" class="hint">Сейчас нет активных смен</td></tr>'}</table></div></div>`;
+  },
+  async users() { return userPage(false); },
+  async workers() { return userPage(true); },
+  async finance() {
+    const d = await api('finance'), c = (i, t, v, cl) => `<div class="card kpi"><i class="ic ${cl}">${i}</i><div class="kb"><span class="kt">${t}</span><div class="kv">${rub(v)}</div></div></div>`;
+    const st = { requested: 'ждёт решения', processing: 'в обработке', paid: 'выплачено', failed: 'ошибка', rejected: 'отклонено' };
+    return `<div class="grid g4">${c('b', '👛', 'Оборот за всё время', d.turnover, 'b')}${c('g', '％', 'Комиссия за всё время', d.revenue, 'g')}${c('o', '🕒', 'Ждёт подтверждения', d.waiting, 'o')}${c('p', '💼', 'На балансах исполнителей', d.balances, 'p')}</div>
+    <div class="card"><h3>💳 Выплаты исполнителям</h3><div class="tw"><table><tr><th>Дата</th><th>Исполнитель</th><th>Сумма</th><th>Статус</th><th>Действия</th></tr>${d.payouts.map(p => `<tr><td>${new Date(p.t).toLocaleString('ru-RU')}</td><td>${esc(p.name)}</td><td>${rub(p.amount)}</td><td><span class="pill ${p.status === 'paid' ? 'gr' : p.status === 'failed' || p.status === 'rejected' ? 'rd' : 'or'}">${st[p.status] || p.status}</span></td><td><div class="act">${p.status === 'requested' ? B('payout_release', p.id, 'Выплатить', 'g', 'data-conf="Отправить выплату исполнителю?"') + B('payout_reject', p.id, 'Отклонить', 'r', 'data-conf="Отклонить и вернуть деньги на баланс?"') : p.status === 'processing' ? B('payout_check', p.id, 'Проверить статус', 'l') : '—'}</div></td></tr>`).join('') || '<tr><td colspan="5" class="hint">Заявок на выплату пока нет</td></tr>'}</table></div></div>
+    <div class="card"><h3>↩️ Возвраты заказчикам</h3><div class="hint" style="margin-bottom:8px">Платёж возвращается вручную через платёжную систему, затем отметьте возврат выполненным.</div>${ordTable(d.refunds)}</div>`;
+  },
+  async support() {
+    const d = await api('support'); let chat = '';
+    if (state.chat) { const c = await api('chat', '?uid=' + encodeURIComponent(state.chat)); chat = `<div class="chat"><h3>${esc(c.name)}</h3><div class="msgs" id="msgs">${c.msgs.map(m => `<div class="m ${m.f === 'a' ? 'a' : ''}">${esc(m.x)}<div style="font-size:11px;opacity:.6">${hm(m.t)}</div></div>`).join('')}</div><div class="tools" style="margin:10px 0 0"><input id="ct" style="flex:1" placeholder="Ответ пользователю"><button class="btn" id="cs">Отправить</button></div></div>`; }
+    return `<div class="grid gs"><div class="card"><h3>💬 Обращения <button class="btn s l" data-go="support">Обновить</button></h3>${d.chats.map(c => `<div class="cl ${c.unanswered ? 'un' : ''} ${state.chat === c.uid ? 'on' : ''}" data-chat="${esc(c.uid)}"><b>${esc(c.name)}</b> ${c.unanswered ? '<span class="pill or">нужен ответ</span>' : ''}<div class="hint">${esc(c.last).slice(0, 70)}</div></div>`).join('') || '<span class="hint">Обращений пока нет</span>'}</div>
+      <div class="card">${chat || '<span class="hint">Выберите обращение слева</span>'}</div></div>
+    <div class="card"><h3>⚖️ Спорные заказы</h3>${ordTable(d.disputes)}</div>`;
+  },
+  async notify() {
+    return `<div class="card" style="max-width:640px"><h3>🔔 Рассылка</h3><div class="hint" style="margin-bottom:10px">Сообщение появится в приложении и придёт в Telegram тем, кто нажимал «Старт» у бота.</div><select id="aud" style="width:100%;margin-bottom:10px"><option value="all">Всем пользователям</option><option value="workers">Только исполнителям</option><option value="customers">Только заказчикам</option></select><textarea id="bt" rows="5" maxlength="500" style="width:100%;margin-bottom:10px" placeholder="Текст сообщения (до 500 символов)"></textarea><button class="btn" id="bs">Отправить рассылку</button></div>`;
+  },
+  async settings() {
+    const d = await api('settings'), s = d.sys, y = v => v ? '<span class="pill gr">да</span>' : '<span class="pill gy">нет</span>';
+    return `<div class="grid g2"><div class="card"><h3>⚙️ Параметры</h3><label class="hint">Комиссия платформы с исполнителя, % (для новых заявок)</label><input id="sf" type="number" min="0" max="50" step="0.5" value="${d.fee}" style="width:100%;margin:4px 0 12px"><label class="hint">Минимальная сумма вывода, ₽</label><input id="sm" type="number" min="0" value="${d.min}" style="width:100%;margin:4px 0 12px"><button class="btn" id="ss">Сохранить</button></div>
+      <div class="card"><h3>🖥 Состояние системы</h3><div class="fr">Бот Telegram: ${y(s.bot)}</div><div class="fr">База данных Supabase: ${y(s.supabase)}</div><div class="fr">Реальная оплата: ${y(s.payments)}</div><div class="fr">Администраторов в Telegram: <b style="display:inline">${s.admins}</b></div></div></div>`;
+  }
+};
+async function userPage(onlyW) {
+  const d = await api('users'); let l = d.users; if (onlyW) l = l.filter(u => u.worker); else if (state.uf === 'w') l = l.filter(u => u.worker); else if (state.uf === 'c') l = l.filter(u => u.customer);
+  const s = state.q.toLowerCase(); if (s) l = l.filter(u => (u.name + ' ' + u.uid + ' ' + u.city).toLowerCase().includes(s));
+  const lv = { 'Профи': 'pu', 'Опытный': 'bl', 'Новичок': 'gy' };
+  return `<div class="tools">${onlyW ? '' : `<span class="seg">${[['all', 'Все'], ['w', 'Исполнители'], ['c', 'Заказчики']].map(([k, t]) => `<button class="${state.uf === k ? 'on' : ''}" data-uf="${k}">${t}</button>`).join('')}</span>`}<input id="q" placeholder="Поиск по имени, ID, городу" value="${esc(state.q)}"></div>
+  <div class="card"><div class="tw"><table><tr><th>Пользователь</th><th>Роль</th><th>Город</th><th>Смен</th><th>Заработано</th><th>Баланс</th><th>Заказов</th><th>Оплачено</th><th>Уровень</th><th></th></tr>${l.map(u => `<tr><td><b>${esc(u.name)}</b><div class="hint">${esc(u.uid)}</div></td><td>${[u.worker ? 'исполнитель' : '', u.customer ? 'заказчик' : ''].filter(Boolean).join(', ') || '—'}</td><td>${esc(u.city) || '—'}</td><td>${u.done}</td><td>${rub(u.earned)}</td><td>${rub(u.bal)}</td><td>${u.orders}</td><td>${rub(u.spent)}</td><td><span class="pill ${lv[u.level]}">${u.level}</span></td><td>${u.blocked ? B('user_unblock', u.uid, 'Разблокировать', 'l') + '<div class="hint">' + esc(u.blocked) + '</div>' : B('user_block', u.uid, 'Заблокировать', 'r', 'data-prompt="Причина блокировки:"')}</td></tr>`).join('') || '<tr><td colspan="10" class="hint">Никого не найдено</td></tr>'}</table></div><div class="hint" style="margin-top:8px">Уровень: до 5 смен — Новичок, от 5 — Опытный, от 20 — Профи.</div></div>`;
+}
+const tm = t => { const s = Math.max(0, Math.floor((Date.now() - t) / 1000)), f = n => String(n).padStart(2, '0'); return f(s / 3600 | 0) + ':' + f(s % 3600 / 60 | 0) + ':' + f(s % 60); };
+function badges(b) { $('#nav').querySelectorAll('[data-b]').forEach(e => { const n = b[e.dataset.b]; e.textContent = n || ''; e.hidden = !n; }); }
+function nav() {
+  const it = [['dashboard', '🏠', 'Главная'], ['orders', '📋', 'Заказы', 'orders'], ['users', '👥', 'Пользователи'], ['workers', '🏅', 'Исполнители и уровни'], ['shifts', '⏱', 'Смены'], ['finance', '💳', 'Финансы'], ['support', '💬', 'Поддержка и споры', 'support'], ['notify', '🔔', 'Уведомления и рассылки'], ['settings', '⚙️', 'Настройки сервиса']];
+  $('#nav').innerHTML = it.map(([k, i, t, b]) => `<button class="ni ${page === k ? 'on' : ''}" data-go="${k}"><span>${i}</span><span>${t}</span>${b ? `<span class="cnt" data-b="${b}" hidden></span>` : ''}</button>`).join('');
+}
+async function render() {
+  nav(); $('#pt').textContent = PAGES[page][0]; $('#ps').textContent = PAGES[page][1]; $('#days').style.display = page === 'dashboard' ? '' : 'none'; $('#days').value = days;
+  try { $('#view').innerHTML = await V[page](); $('#upd').textContent = 'Последнее обновление: ' + hm(Date.now()); if (page !== 'dashboard') { const d = await api('dashboard', '?days=' + days); badges(d.badges); $('#bn').hidden = !d.bell; $('#bn').textContent = d.bell; } const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; } catch (e) { if (e !== 0) $('#view').innerHTML = '<div class="card">Не удалось загрузить данные</div>'; }
+}
+function go(p, extra) { page = p; if (extra) state.f = extra; if (p === 'support') state.chat = state.chat; render(); }
+document.addEventListener('click', async e => {
+  const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); const [p, f] = g.dataset.go.split(':'); return go(p, f); }
+  const d = e.target.closest('[data-days]'); if (d) { days = +d.dataset.days; return render(); }
+  const f = e.target.closest('[data-f]'); if (f) { state.f = f.dataset.f; return render(); }
+  const u = e.target.closest('[data-uf]'); if (u) { state.uf = u.dataset.uf; return render(); }
+  const c = e.target.closest('[data-chat]'); if (c) { state.chat = c.dataset.chat; return render(); }
+  const b = e.target.closest('[data-a]'); if (b) {
+    const p = { id: b.dataset.id, uid: b.dataset.id }; if (b.dataset.prompt) { const r = prompt(b.dataset.prompt, ''); if (r === null) return; p.reason = r; } if (b.dataset.conf && !confirm(b.dataset.conf)) return;
+    const j = await act(b.dataset.a, p); toast(j.ok ? 'Готово' : j.err || 'Не удалось выполнить'); return render();
+  }
+  if (e.target.id === 'cs') { const t = $('#ct').value.trim(); if (!t) return; const j = await act('chat_send', { uid: state.chat, text: t }); toast(j.ok ? 'Отправлено' : 'Не удалось отправить'); return render(); }
+  if (e.target.id === 'bs') { const t = $('#bt').value.trim(); if (!t) return toast('Введите текст'); if (!confirm('Отправить рассылку?')) return; const j = await act('broadcast', { aud: $('#aud').value, text: t }); if (j.ok) { $('#bt').value = ''; toast('Рассылка поставлена в очередь: ' + j.count + ' получателей'); } else toast('Не удалось отправить'); return; }
+  if (e.target.id === 'ss') { const j = await act('settings', { fee: $('#sf').value, min: $('#sm').value }); toast(j.ok ? 'Сохранено' : 'Проверьте значения (комиссия 0–50%)'); return; }
+});
+$('#days').onchange = e => { days = +e.target.value; render(); };
+$('#bell').onclick = () => go('dashboard');
+document.addEventListener('input', e => { if (e.target.id === 'q') { state.q = e.target.value; clearTimeout(go.t); go.t = setTimeout(async () => { const pos = e.target.selectionStart; await render(); const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 350); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'ct') $('#cs').click(); });
+setInterval(() => document.querySelectorAll('[data-t]').forEach(e => e.textContent = tm(+e.dataset.t)), 1000);
+setInterval(() => { if (!$('#app').hidden && ['dashboard', 'orders', 'shifts', 'finance', 'users', 'workers'].includes(page) && !document.activeElement.matches('input,textarea,select')) render(); }, 20000);
+api('dashboard').then(() => { $('#app').hidden = false; go('dashboard'); }).catch(() => {});
+</script>
+</body>
+</html>

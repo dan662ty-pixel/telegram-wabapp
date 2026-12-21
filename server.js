@@ -51,11 +51,39 @@ function who(req) { // возвращает пользователя или { wh
 }
 
 /* ===== Геокодер (OpenStreetMap Nominatim; для большой нагрузки замените на платный) ===== */
-const UA = { 'User-Agent': 'shifts-bot/1.0 (укажите-ваш-email)' }, gcache = {};
+const UA = { 'User-Agent': 'trudpro/1.0 (' + (process.env.CONTACT_EMAIL || 'укажите-ваш-email') + ')' }, gcache = {};
 const norm = x => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');
-async function nom(p) { if (gcache[p]) return gcache[p]; try { const j = await (await fetch('https://nominatim.openstreetmap.org/' + p, { headers: UA, signal: AbortSignal.timeout(4000) })).json(); gcache[p] = j; return j; } catch (e) { return null; } }
+async function nom(p) { if (gcache[p]) return gcache[p]; try { const j = await (await fetch('https://nominatim.openstreetmap.org/' + p, { headers: UA, signal: AbortSignal.timeout(6000) })).json(); gcache[p] = j; return j; } catch (e) { return null; } }
 const cityOf = a => (a && (a.city || a.town || a.village || a.municipality || a.county || a.state)) || '';
-async function geocode(q) { const j = await nom(`search?format=json&limit=1&addressdetails=1&accept-language=ru&q=${encodeURIComponent(q)}`); const r = j && j[0]; return r ? { lat: +r.lat, lng: +r.lon, city: cityOf(r.address) } : null; }
+async function geocode(q, extra = '') { const j = await nom(`search?format=json&limit=1&addressdetails=1&accept-language=ru&q=${encodeURIComponent(q)}${extra}`); const r = j && j[0]; return r ? { lat: +r.lat, lng: +r.lon, city: cityOf(r.address) } : null; }
+const km = (a, b, c, e) => { const r = x => x * Math.PI / 180, h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(e - b) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
+function cleanAddr(a) { return String(a).replace(/(?<![а-яёa-z])(кв|квартира|оф|офис|эт|этаж|подъезд|под|комн)\.?\s*\d+[а-яa-z]?/gi, '').replace(/(?<![а-яёa-z])д(ом)?\.?\s*(?=\d)/gi, '').replace(/[,;]\s*[,;]+/g, ',').replace(/[,;\s]+$/g, '').replace(/\s+/g, ' ').trim(); }
+const cityCenters = {};
+async function cityCenter(city) { const k = norm(city); if (cityCenters[k]) return cityCenters[k]; const g = (await geoCity(city)) || (await geocode(city)); if (g) cityCenters[k] = g; return g; }
+async function yandex(q) { // необязательный точный геокодер для РФ: переменная YANDEX_GEOCODER_KEY
+  try {
+    const j = await (await fetch(`https://geocode-maps.yandex.ru/1.x/?apikey=${process.env.YANDEX_GEOCODER_KEY}&format=json&results=1&lang=ru_RU&geocode=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(5000) })).json();
+    const g = j.response.GeoObjectCollection.featureMember[0]?.GeoObject; if (!g) return null;
+    const [lng, lat] = g.Point.pos.split(' ').map(Number), m = g.metaDataProperty.GeocoderMetaData;
+    return { lat, lng, geo: ['exact', 'number', 'near', 'street'].includes(m.precision) ? 'addr' : 'city' };
+  } catch (e) { return null; }
+}
+async function locate(o) { // координаты заявки по адресу внутри её города; если адрес не найден — центр города (geo:'city')
+  const addr = cleanAddr(o.address), c = await cityCenter(o.city), canon = (c && c.city) || '';
+  if (process.env.YANDEX_GEOCODER_KEY) { const y = await yandex(`${o.city}, ${addr}`); if (y && (!c || km(y.lat, y.lng, c.lat, c.lng) < 80)) return { lat: y.lat, lng: y.lng, geo: y.geo, cityCanon: canon }; }
+  const cc = process.env.GEO_COUNTRY || 'ru', box = c ? `&viewbox=${c.lng - 0.5},${c.lat + 0.35},${c.lng + 0.5},${c.lat - 0.35}&bounded=1` : '';
+  let g = await geocode(`${addr}, ${o.city}`, `&countrycodes=${cc}${box}`);
+  if (!g && box) g = await geocode(`${addr}, ${o.city}`, `&countrycodes=${cc}`);
+  if (g && c && km(g.lat, g.lng, c.lat, c.lng) > 80) g = null; // нашлось в другом городе — не доверяем
+  if (g) return { lat: g.lat, lng: g.lng, geo: 'addr', cityCanon: canon || g.city };
+  return c ? { lat: c.lat, lng: c.lng, geo: 'city', cityCanon: canon } : null;
+}
+async function regeocode() { // при старте уточняем координаты заявок, найденных неточно
+  const list = db.orders.filter(o => o.status !== 'done' && o.status !== 'cancelled' && o.geo !== 'addr').slice(-40);
+  for (const o of list) { const g = await locate(o); if (g) { o.lat = g.lat; o.lng = g.lng; o.geo = g.geo; if (g.cityCanon) o.cityKey = norm(g.cityCanon); } await new Promise(r => setTimeout(r, 1200)); }
+  if (list.length) await save();
+}
+const newId = () => { let i = Date.now(); while (db.orders.some(x => x.id === i)) i++; return i; };
 async function reverse(lat, lng) {
   const j = await nom(`reverse?format=json&zoom=10&addressdetails=1&accept-language=ru&lat=${lat.toFixed(2)}&lon=${lng.toFixed(2)}`), c = j && j.address ? cityOf(j.address) : '';
   if (c) return c;
@@ -122,16 +150,22 @@ const A = {
   role(u, b) { db.workers = db.workers.filter(x => x !== u); if (b.r === 'worker') db.workers.push(u); return { ok: true }; },
   async pay(u, b) {
     const d = b.draft || {}, s = (k, n) => String(d[k] || '').trim().slice(0, n);
-    const o = { id: Date.now(), owner: u, desc: s('desc', 2000), short: s('short', 100), city: s('city', 80), address: s('address', 200), phone: s('phone', 40), hours: Number(d.hours) || 0, rate: Number(d.rate) || 0, need: Math.min(4, Math.max(1, parseInt(d.need) || 1)), status: 'open', workers: [] };
+    const o = { id: newId(), owner: u, desc: s('desc', 2000), short: s('short', 100), city: s('city', 80), address: s('address', 200), phone: s('phone', 40), hours: Number(d.hours) || 0, rate: Number(d.rate) || 0, need: Math.min(4, Math.max(1, parseInt(d.need) || 1)), status: 'open', workers: [] };
     if (!o.desc || !o.short || !o.city || !o.address || !o.phone || !(o.rate > 0) || !(o.hours >= 2 && o.hours <= 24)) return { ok: false };
     o.pay = Math.round(o.rate * o.hours); const fp = curFee(); o.fee = Math.round(o.pay * fp / 100); o.feePct = fp; o.net = o.pay - o.fee; o.total = o.pay * o.need; // заказчик платит полную сумму, рабочий получает net // оплата рабочему и итог заказчика считаются на сервере
-    const g = (await geocode(`${o.city}, ${o.address}`)) || (await geoCity(o.city)); if (g) { o.lat = g.lat; o.lng = g.lng; } o.cityKey = norm((g && g.city) || o.city);
-    if (PAY_ON) { o.status = 'awaiting_payment'; const p = newPayment({ kind: 'order', orderId: o.id, amount: o.total }); o.pid = p.id; db.orders.push(o); return { ok: true, id: o.id, pid: p.id }; } // заявка станет видна рабочим после оплаты
-    db.orders.push(o); notify('w', `Новая заявка: ${o.short} — вы получите ${o.net} ₽ за ${o.hours} ч`, u); return { ok: true, id: o.id }; // без платёжной системы — публикуется сразу (заглушка)
+    o.cid = String(d.cid || '').slice(0, 40); o.sig = [o.short, o.desc, o.city, o.address, o.phone, o.hours, o.rate, o.need].join('|');
+    const dup = db.orders.find(x => x.owner === u && ((o.cid && x.cid === o.cid) || (Date.now() - x.id < 60000 && x.sig === o.sig))); // защита от дублей: двойное нажатие, повторный запрос
+    if (dup) return { ok: true, id: dup.id, pid: dup.pid };
+    if (PAY_ON) { o.status = 'awaiting_payment'; const p = newPayment({ kind: 'order', orderId: o.id, amount: o.total }); o.pid = p.id; } // заявка станет видна рабочим после оплаты
+    o.cityKey = norm(o.city); db.orders.push(o); // сначала сохраняем заявку, потом определяем координаты
+    const g = await locate(o); if (g) { o.lat = g.lat; o.lng = g.lng; o.geo = g.geo; if (g.cityCanon) o.cityKey = norm(g.cityCanon); }
+    if (PAY_ON) return { ok: true, id: o.id, pid: o.pid };
+    notify('w', `Новая заявка: ${o.short} — вы получите ${o.net} ₽ за ${o.hours} ч`, u); return { ok: true, id: o.id }; // без платёжной системы — публикуется сразу (заглушка)
   },
   take(u, b) {
     const o = ord(b.id);
     if (!o || o.status !== 'open' || o.workers.length >= o.need || o.workers.some(w => w.id === u)) return { ok: false };
+    if (db.orders.some(x => x.status !== 'done' && x.status !== 'cancelled' && x.workers.some(w => w.id === u && !w.finished))) return { ok: false, err: 'У вас уже есть активная заявка. Завершите её, чтобы взять новую.' }; // одна активная заявка за раз
     o.workers.push({ id: u }); notify(o.owner, `Заявку «${o.short}» взял рабочий: ${o.workers.length}/${o.need}`, u);
     if (o.workers.length >= o.need) { o.status = 'full'; notify(o.owner, `Все места в заявке «${o.short}» заняты`, u); }
     return { ok: true };
@@ -316,7 +350,7 @@ const server = http.createServer((req, res) => {
   }
   json(404, { ok: false });
 });
-init().then(() => server.listen(PORT, () => console.log('Сервер запущен на порту ' + PORT, '| админов:', ADMINS.length, '| Supabase:', !!SB, '| оплата:', PAY_ON))).catch(e => { console.error(e.message); process.exit(1); });
+init().then(() => { server.listen(PORT, () => console.log('Сервер запущен на порту ' + PORT, '| админов:', ADMINS.length, '| Supabase:', !!SB, '| оплата:', PAY_ON)); regeocode().catch(e => console.error('regeocode:', e.message)); }).catch(e => { console.error(e.message); process.exit(1); });
 
 /* ===== Бот: на /start присылает кнопку открытия приложения ===== */
 async function poll(off = 0) {
