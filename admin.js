@@ -26,7 +26,7 @@ module.exports = function (ctx) {
   const kpi = (days, items, val) => { const s = series(2 * days, items, val), a = sum(s.slice(days)), b = sum(s.slice(0, days)); return { total: a, delta: b ? Math.round((a - b) / b * 100) : null, spark: s.slice(days) }; };
   const chats = () => Object.keys(db.chat).map(uid => { const c = db.chat[uid], real = c.filter(m => !m.bot), last = real[real.length - 1]; return { uid, name: nm(uid), last: last ? last.x : '', t: last ? last.t : 0, unanswered: !!last && last.f === 'u', n: c.length }; }).sort((a, b) => b.t - a.t);
   const attention = () => { const now = Date.now(); return { disputes: db.orders.filter(o => o.dispute && !final(o)).length, support: chats().filter(c => c.unanswered).length, unconfirmed: db.orders.filter(waiting).length, noWorkers: db.orders.filter(o => o.status === 'open' && !o.workers.length && now - o.id > 30 * 60e3).length }; };
-  const row = o => ({ id: o.id, n: num(o), short: o.short, city: o.city, address: o.address, phone: o.phone, total: o.total, pay: o.pay, need: o.need, hours: o.hours, rate: o.rate, status: label(o), raw: o.status, owner: nm(o.owner), ownerId: o.owner, t: o.id, dispute: o.dispute || null, refundDue: o.refundDue || 0, refunded: o.refunded || 0, cancelReason: o.cancelReason || '', workers: o.workers.map(w => ({ uid: w.id, name: nm(w.id), started: w.started || 0, finished: w.finished || 0, extra: w.extra || 0 })) });
+  const row = o => ({ id: o.id, n: num(o), short: o.short, city: o.city, address: o.address, phone: o.phone, total: o.total, pay: o.pay, need: o.need, hours: o.hours, rate: o.rate, status: label(o), raw: o.status, date: o.date || '', time: o.time || '', owner: nm(o.owner), ownerId: o.owner, t: o.id, dispute: o.dispute || null, refundDue: o.refundDue || 0, refunded: o.refunded || 0, cancelReason: o.cancelReason || '', workers: o.workers.map(w => ({ uid: w.id, name: nm(w.id), started: w.started || 0, finished: w.finished || 0, extra: w.extra || 0 })) });
 
   const VIEWS = {
     dashboard(q) {
@@ -70,6 +70,10 @@ module.exports = function (ctx) {
     finance() {
       return { turnover: sum(db.orders.filter(o => o.status !== 'awaiting_payment' && o.status !== 'cancelled').map(o => o.total)), revenue: db.revenue || 0, balances: sum(Object.values(db.bal)), waiting: sum(db.orders.filter(waiting).map(o => o.total)),
         payouts: db.payouts.slice().reverse().slice(0, 50).map(p => ({ ...p, name: nm(p.uid) })), refunds: db.orders.filter(o => o.refundDue).map(row) };
+    },
+    order(q) { // подробная карточка заявки
+      const o = ord(q.get('id')); if (!o) return { ok: false };
+      return { ok: true, o: { ...row(o), desc: o.desc, net: o.net, fee: o.fee, feePct: o.feePct, geo: o.geo || '', payments: db.payments.filter(p => p.orderId === o.id).map(p => ({ kind: p.kind, amount: p.amount, status: p.status })) }, chat: (db.chat[o.owner] || []).slice(-12) };
     },
     support() { return { chats: chats(), disputes: db.orders.filter(o => o.dispute && !final(o)).map(row) }; },
     chat(q) { const uid = q.get('uid'); return { uid, name: nm(uid), msgs: (db.chat[uid] || []).slice(-100) }; },

@@ -15,7 +15,8 @@ const SB = process.env.SUPABASE_URL, SBK = process.env.SUPABASE_KEY; // ключ
 let pay; try { pay = require('./payments'); } catch (e) { console.warn('payments.js не найден: оплата отключена'); pay = { enabled: () => false }; }
 const PAY_ON = pay.enabled(), MIN_WITHDRAW = Number(process.env.MIN_WITHDRAW ?? 100);
 if (PAY_ON && (DEV || !SB || !BOT)) { console.error('Для реальных платежей нужны BOT_TOKEN и Supabase, а DEV должен быть выключен'); process.exit(1); }
-const lastWarn = {}, hits = {}; // ограничение частоты запросов
+const lastWarn = {}, hits = {};
+let BOT_USER = ''; // ограничение частоты запросов
 let db = { orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {}, names: {}, workers: [], locs: {}, favs: {}, settings: {}, blocked: {}, payments: [], ledger: [], events: {}, payout: {}, payouts: [] };
 const sb = (method, qs, body, extra) => fetch(`${SB}/rest/v1/app_state${qs}`, { method, headers: { apikey: SBK, Authorization: 'Bearer ' + SBK, 'content-type': 'application/json', ...extra }, body: body && JSON.stringify(body) });
 async function init() { // загрузка данных из Supabase при старте
@@ -109,7 +110,7 @@ function applyExt(o, w, p) { // продление вступает в силу
   delete w.ext; o.total += p.g;
   if (o.status === 'done') { const net = credit(w.id, o, p.g, 'ext' + p.id); notify(w.id, `Продление «${o.short}» оплачено: +${net} ₽ зачислено`, o.owner); return; }
   w.extra = (w.extra || 0) + p.h; w.extraPay = (w.extraPay || 0) + p.g;
-  notify(w.id, `Продление «${o.short}» на ${p.h} ч подтверждено: +${p.g - Math.round(p.g * (o.feePct || 0) / 100)} ₽ после комиссии`, o.owner);
+  notify(w.id, `Продление «${o.short}» на ${p.h} ч подтверждено: +${p.g - Math.round(p.g * (o.feePct || 0) / 100)} ₽`, o.owner);
 }
 function applyPayment(p) { // вызывать только после проверки платежа у провайдера; повторный вызов безопасен
   if (p.status === 'succeeded') return;
@@ -134,7 +135,7 @@ function applyPayoutStatus(po, st) {
 const curFee = () => db.settings.fee ?? FEE_PERCENT, curMin = () => db.settings.min ?? MIN_WITHDRAW;
 function settle(o, actor) { // закрыть заявку и начислить деньги исполнителям
   o.status = 'done'; o.doneAt = Date.now();
-  o.workers.forEach(w => { const net = credit(w.id, o, (o.pay || 0) + (w.extraPay || 0), 'main'); notify(w.id, `Оплата ${net} ₽ за «${o.short}» начислена (после комиссии ${o.feePct ?? 0}%)`, actor); });
+  o.workers.forEach(w => { const net = credit(w.id, o, (o.pay || 0) + (w.extraPay || 0), 'main'); notify(w.id, `Оплата ${net} ₽ за «${o.short}» начислена`, actor); });
 }
 function cancelOrder(o, reason) { // отмена заявки администратором
   if (!o || o.status === 'done' || o.status === 'cancelled') return false;
@@ -150,10 +151,10 @@ const A = {
   role(u, b) { db.workers = db.workers.filter(x => x !== u); if (b.r === 'worker') db.workers.push(u); return { ok: true }; },
   async pay(u, b) {
     const d = b.draft || {}, s = (k, n) => String(d[k] || '').trim().slice(0, n);
-    const o = { id: newId(), owner: u, desc: s('desc', 2000), short: s('short', 100), city: s('city', 80), address: s('address', 200), phone: s('phone', 40), hours: Number(d.hours) || 0, rate: Number(d.rate) || 0, need: Math.min(4, Math.max(1, parseInt(d.need) || 1)), status: 'open', workers: [] };
-    if (!o.desc || !o.short || !o.city || !o.address || !o.phone || !(o.rate > 0) || !(o.hours >= 2 && o.hours <= 24)) return { ok: false };
+    const o = { id: newId(), owner: u, desc: s('desc', 2000), short: s('short', 100), city: s('city', 80), address: s('address', 200), phone: s('phone', 40), date: s('date', 10), time: s('time', 5), hours: Number(d.hours) || 0, rate: Number(d.rate) || 0, need: Math.min(4, Math.max(1, parseInt(d.need) || 1)), status: 'open', workers: [] };
+    if (!o.desc || !o.short || !o.city || !o.address || !o.phone || !/^\d{4}-\d{2}-\d{2}$/.test(o.date) || !/^\d{2}:\d{2}$/.test(o.time) || o.date < new Date(Date.now() - 864e5).toISOString().slice(0, 10) || !(o.rate > 0) || !(o.hours >= 2 && o.hours <= 24)) return { ok: false };
     o.pay = Math.round(o.rate * o.hours); const fp = curFee(); o.fee = Math.round(o.pay * fp / 100); o.feePct = fp; o.net = o.pay - o.fee; o.total = o.pay * o.need; // заказчик платит полную сумму, рабочий получает net // оплата рабочему и итог заказчика считаются на сервере
-    o.cid = String(d.cid || '').slice(0, 40); o.sig = [o.short, o.desc, o.city, o.address, o.phone, o.hours, o.rate, o.need].join('|');
+    o.cid = String(d.cid || '').slice(0, 40); o.sig = [o.short, o.desc, o.city, o.address, o.phone, o.date, o.time, o.hours, o.rate, o.need].join('|');
     const dup = db.orders.find(x => x.owner === u && ((o.cid && x.cid === o.cid) || (Date.now() - x.id < 60000 && x.sig === o.sig))); // защита от дублей: двойное нажатие, повторный запрос
     if (dup) return { ok: true, id: dup.id, pid: dup.pid };
     if (PAY_ON) { o.status = 'awaiting_payment'; const p = newPayment({ kind: 'order', orderId: o.id, amount: o.total }); o.pid = p.id; } // заявка станет видна рабочим после оплаты
@@ -301,7 +302,7 @@ function view(u, isA) {
     orders: db.orders.filter(o => o.status === 'open' || has(o)).map(o => has(o) ? o : { ...o, desc: '', phone: '' }),
     bal: { [u]: db.bal[u] || 0 }, loc: db.locs[u] || null, favs: db.favs[u] || [], earn: db.earn.filter(e => e.id === u),
     notes: db.notes.filter(n => n.to === u || n.to === 'w').slice(-100), seen: { [u]: db.seen[u] || 0 },
-    chat: isA ? db.chat : { [u]: db.chat[u] || [] }, names: isA ? db.names : namesFor(u), revenue: isA ? (db.revenue || 0) : 0, pay: { on: PAY_ON, min: curMin(), fee: curFee() },
+    chat: isA ? db.chat : { [u]: db.chat[u] || [] }, names: isA ? db.names : namesFor(u), revenue: isA ? (db.revenue || 0) : 0, pay: { on: PAY_ON, min: curMin(), fee: curFee(), bot: BOT_USER },
     payout: db.payout[u] ? { phone: db.payout[u].phone.slice(0, 2) + '•••••' + db.payout[u].phone.slice(-4), bankId: db.payout[u].bankId } : null,
     payouts: isA ? db.payouts.filter(p => p.status === 'requested' || p.status === 'processing') : db.payouts.filter(p => p.uid === u).slice(-10)
   };
@@ -310,7 +311,7 @@ function view(u, isA) {
 const server = http.createServer((req, res) => {
   const json = (c, o) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (adminPanel && req.url.startsWith('/admin')) return adminPanel(req, res).catch(e => { console.error('admin:', e.message); try { json(500, { ok: false }); } catch (x) {} });
-  if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
+  if (req.method === 'GET' && ['/', '/index.html'].includes(req.url.split('?')[0])) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(path.join(__dirname, 'index.html')));
   }
   if (req.method === 'GET' && req.url === '/health') return json(200, { ok: true, bot: !!BOT, webapp: !!WEBAPP, adminPanel: !!adminPanel, supabase: !!SB, admins: ADMINS.length, payments: PAY_ON, dev: DEV });
@@ -360,14 +361,19 @@ async function poll(off = 0) {
     for (const u of r.result || []) {
       off = u.update_id + 1; const m = u.message, t = (m && m.text) || '';
       if (t.startsWith('/id')) await api('sendMessage', { chat_id: m.chat.id, text: 'Ваш Telegram ID: ' + m.from.id + '\nДобавьте его в переменную ADMIN_IDS на сервере, чтобы получить доступ к админ-разделу.' });
-      else if (t.startsWith('/start')) await api('sendMessage', { chat_id: m.chat.id, text: 'Добро пожаловать в ТрудПро! Нажмите кнопку, чтобы открыть приложение. Уведомления будут приходить сюда.', reply_markup: { inline_keyboard: [[{ text: 'Открыть', web_app: { url: WEBAPP } }]] } });
+      else if (t.startsWith('/start')) {
+        const mo = /^o(\d+)$/.exec(t.split(' ')[1] || ''), o = mo && db.orders.find(x => x.id === Number(mo[1]) && x.status === 'open'), wa = WEBAPP.replace(/\/+$/, '');
+        if (o) await api('sendMessage', { chat_id: m.chat.id, text: `Заявка: ${o.short}\n📍 ${o.city}, ${o.address}\n📅 ${o.date || ''} ${o.time || ''}\n💰 ${o.net} ₽ за ${o.hours} ч`, reply_markup: { inline_keyboard: [[{ text: 'Открыть заявку', web_app: { url: wa + '/?o=' + o.id } }]] } });
+        else await api('sendMessage', { chat_id: m.chat.id, text: (mo ? 'Эта заявка уже недоступна.\n' : '') + 'Добро пожаловать в ТрудПро! Нажмите кнопку, чтобы открыть приложение. Уведомления будут приходить сюда.', reply_markup: { inline_keyboard: [[{ text: 'Открыть', web_app: { url: WEBAPP } }]] } });
+      }
     }
   } catch (e) { console.error('poll:', e.message); await new Promise(x => setTimeout(x, 3000)); }
   setImmediate(() => poll(off));
 }
 if (BOT && WEBAPP) (async () => {
   try {
-    console.log('deleteWebhook:', (await api('deleteWebhook', {})).ok); // чтобы не мешал старый вебхук
+    console.log('deleteWebhook:', (await api('deleteWebhook', {})).ok);
+    BOT_USER = ((await api('getMe', {})).result || {}).username || ''; console.log('Бот: @' + BOT_USER); // нужен для ссылок «Поделиться» // чтобы не мешал старый вебхук
     const r = await api('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Открыть', web_app: { url: WEBAPP } } }); // кнопка меню всегда ведёт на этот сервер
     console.log('Кнопка меню:', r.ok ? 'указывает на ' + WEBAPP : r.description);
   } catch (e) { console.error('Настройка бота:', e.message); }

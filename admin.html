@@ -53,6 +53,10 @@ table{width:100%;border-collapse:collapse}th{color:var(--hint);font-weight:500;t
 .chat{display:flex;flex-direction:column;height:430px}.msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:4px}
 .m{max-width:75%;padding:8px 12px;border-radius:14px 14px 14px 4px;background:#f1f3f9;white-space:pre-wrap;word-break:break-word}.m.a{align-self:flex-end;background:var(--bl);color:#fff;border-radius:14px 14px 4px 14px}
 .cl{padding:10px;border-radius:12px;cursor:pointer;border:1px solid transparent}.cl:hover,.cl.on{background:#f1f5ff}.cl.un{border-color:#ffd9a8;background:#fff8ee}
+#modal{position:fixed;inset:0;background:rgba(16,23,46,.55);display:flex;justify-content:center;align-items:flex-start;padding:30px 14px;overflow:auto;z-index:20}
+.mbox{background:#fff;border-radius:20px;padding:22px;width:min(820px,100%);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.mbox h2{font-size:22px;display:flex;justify-content:space-between;align-items:center;gap:10px}.kv2{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;margin:14px 0}.kv2 span:nth-child(odd){color:var(--hint)}
+.mbox textarea{width:100%}
 #toast{position:fixed;right:20px;bottom:20px;background:var(--tx);color:#fff;border-radius:12px;padding:12px 16px;opacity:0;transition:.3s;pointer-events:none}#toast.show{opacity:1}
 @media(max-width:1180px){.g4{grid-template-columns:1fr 1fr}.g3,.g2,.gs{grid-template-columns:1fr}}
 @media(max-width:860px){#app{flex-direction:column}aside{width:auto;height:auto;flex-direction:row;overflow-x:auto;padding:8px;position:static}.brand,.sub,.side-st{display:none}.ni{width:auto;white-space:nowrap}main{padding:14px}.g4{grid-template-columns:1fr}}
@@ -69,6 +73,7 @@ table{width:100%;border-collapse:collapse}th{color:var(--hint);font-weight:500;t
     <div class="chip ok"><span class="dot"></span>Система работает</div><button class="bell" id="bell">🔔<b id="bn" hidden></b></button><div class="chip"><b style="background:#101a36;color:#fff;border-radius:50%;width:30px;height:30px;display:grid;place-items:center">A</b>Администратор</div></div>
     <div id="view"></div></main>
 </div>
+<div id="modal" hidden></div>
 <div id="toast"></div>
 <script>
 const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -101,6 +106,7 @@ function chart(o, f, from) {
     <path d="${path(o, mx)} L${X(n - 1)},${Y(0, 1)} L${X(0)},${Y(0, 1)}Z" fill="url(#ga)"/><path d="${path(o, mx)}" fill="none" stroke="#2f6bff" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="${path(f, mf)}" fill="none" stroke="#16b273" stroke-width="2.5" stroke-linejoin="round"/>${dots(o, mx, '#2f6bff', 'Заказы')}${dots(f, mf, '#16b273', 'Комиссия, ₽')}</svg>`;
 }
+const fd = o => o.date ? esc(o.date.split('-').reverse().join('.')) + ' ' + esc(o.time) : '—';
 const dl = (d, bad) => d == null ? '' : `<small class="${(d >= 0) !== !!bad ? 'up' : 'dn'}">${d >= 0 ? '↑ +' : '↓ '}${d}%</small>`;
 const sc = s => ({ 'В работе': 'bl', 'Завершён': 'gr', 'Отменён': 'rd', 'Спор': 'pu', 'Ожидает людей': 'or', 'Ждёт подтверждения': 'or', 'Ждёт оплаты': 'gy', 'Ждёт начала': 'bl' }[s] || 'gy');
 
@@ -114,7 +120,7 @@ function orderActs(o) {
   if (o.refundDue) h.push(B('order_refunded', o.id, 'Возврат выполнен: ' + rub(o.refundDue), 'l', 'data-conf="Подтвердите, что возврат оплаты клиенту уже выполнен через платёжную систему."'));
   return `<div class="act">${h.join('') || '<span class="hint">—</span>'}</div>`;
 }
-const ordTable = l => `<div class="tw"><table><tr><th>№</th><th>Услуга</th><th>Адрес</th><th>Сумма</th><th>Люди</th><th>Заказчик</th><th>Статус</th><th>Действия</th></tr>${l.map(o => `<tr><td><b>№${o.n}</b></td><td>${esc(o.short)}</td><td>${esc(o.city)}, ${esc(o.address)}</td><td>${rub(o.total)}</td><td>${o.workers.length}/${o.need}${o.workers.length ? '<div class="hint">' + o.workers.map(w => esc(w.name)).join(', ') + '</div>' : ''}</td><td>${esc(o.owner)}</td><td><span class="pill ${sc(o.status)}">${o.status}</span>${o.cancelReason ? '<div class="hint">' + esc(o.cancelReason) + '</div>' : ''}${o.dispute ? '<div class="hint">⚖️ ' + esc(o.dispute.reason || 'спор') + '</div>' : ''}</td><td>${orderActs(o)}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">Ничего не найдено</td></tr>'}</table></div>`;
+const ordTable = l => `<div class="tw"><table><tr><th>№</th><th>Услуга</th><th>Адрес</th><th>Дата и время</th><th>Сумма</th><th>Люди</th><th>Заказчик</th><th>Статус</th><th>Действия</th></tr>${l.map(o => `<tr data-order="${o.id}" style="cursor:pointer"><td><b>№${o.n}</b></td><td>${esc(o.short)}</td><td>${esc(o.city)}, ${esc(o.address)}</td><td>${fd(o)}</td><td>${rub(o.total)}</td><td>${o.workers.length}/${o.need}${o.workers.length ? '<div class="hint">' + o.workers.map(w => esc(w.name)).join(', ') + '</div>' : ''}</td><td>${esc(o.owner)}</td><td><span class="pill ${sc(o.status)}">${o.status}</span>${o.cancelReason ? '<div class="hint">' + esc(o.cancelReason) + '</div>' : ''}${o.dispute ? '<div class="hint">⚖️ ' + esc(o.dispute.reason || 'спор') + '</div>' : ''}</td><td>${orderActs(o)}</td></tr>`).join('') || '<tr><td colspan="9" class="hint">Ничего не найдено</td></tr>'}</table></div>`;
 
 /* ----- страницы ----- */
 const V = {
@@ -143,7 +149,7 @@ const V = {
   async finance() {
     const d = await api('finance'), c = (i, t, v, cl) => `<div class="card kpi"><i class="ic ${cl}">${i}</i><div class="kb"><span class="kt">${t}</span><div class="kv">${rub(v)}</div></div></div>`;
     const st = { requested: 'ждёт решения', processing: 'в обработке', paid: 'выплачено', failed: 'ошибка', rejected: 'отклонено' };
-    return `<div class="grid g4">${c('b', '👛', 'Оборот за всё время', d.turnover, 'b')}${c('g', '％', 'Комиссия за всё время', d.revenue, 'g')}${c('o', '🕒', 'Ждёт подтверждения', d.waiting, 'o')}${c('p', '💼', 'На балансах исполнителей', d.balances, 'p')}</div>
+    return `<div class="grid g4">${c('👛', 'Оборот за всё время', d.turnover, 'b')}${c('％', 'Комиссия за всё время', d.revenue, 'g')}${c('🕒', 'Ждёт подтверждения', d.waiting, 'o')}${c('💼', 'На балансах исполнителей', d.balances, 'p')}</div>
     <div class="card"><h3>💳 Выплаты исполнителям</h3><div class="tw"><table><tr><th>Дата</th><th>Исполнитель</th><th>Сумма</th><th>Статус</th><th>Действия</th></tr>${d.payouts.map(p => `<tr><td>${new Date(p.t).toLocaleString('ru-RU')}</td><td>${esc(p.name)}</td><td>${rub(p.amount)}</td><td><span class="pill ${p.status === 'paid' ? 'gr' : p.status === 'failed' || p.status === 'rejected' ? 'rd' : 'or'}">${st[p.status] || p.status}</span></td><td><div class="act">${p.status === 'requested' ? B('payout_release', p.id, 'Выплатить', 'g', 'data-conf="Отправить выплату исполнителю?"') + B('payout_reject', p.id, 'Отклонить', 'r', 'data-conf="Отклонить и вернуть деньги на баланс?"') : p.status === 'processing' ? B('payout_check', p.id, 'Проверить статус', 'l') : '—'}</div></td></tr>`).join('') || '<tr><td colspan="5" class="hint">Заявок на выплату пока нет</td></tr>'}</table></div></div>
     <div class="card"><h3>↩️ Возвраты заказчикам</h3><div class="hint" style="margin-bottom:8px">Платёж возвращается вручную через платёжную систему, затем отметьте возврат выполненным.</div>${ordTable(d.refunds)}</div>`;
   },
@@ -170,6 +176,21 @@ async function userPage(onlyW) {
   return `<div class="tools">${onlyW ? '' : `<span class="seg">${[['all', 'Все'], ['w', 'Исполнители'], ['c', 'Заказчики']].map(([k, t]) => `<button class="${state.uf === k ? 'on' : ''}" data-uf="${k}">${t}</button>`).join('')}</span>`}<input id="q" placeholder="Поиск по имени, ID, городу" value="${esc(state.q)}"></div>
   <div class="card"><div class="tw"><table><tr><th>Пользователь</th><th>Роль</th><th>Город</th><th>Смен</th><th>Заработано</th><th>Баланс</th><th>Заказов</th><th>Оплачено</th><th>Уровень</th><th></th></tr>${l.map(u => `<tr><td><b>${esc(u.name)}</b><div class="hint">${esc(u.uid)}</div></td><td>${[u.worker ? 'исполнитель' : '', u.customer ? 'заказчик' : ''].filter(Boolean).join(', ') || '—'}</td><td>${esc(u.city) || '—'}</td><td>${u.done}</td><td>${rub(u.earned)}</td><td>${rub(u.bal)}</td><td>${u.orders}</td><td>${rub(u.spent)}</td><td><span class="pill ${lv[u.level]}">${u.level}</span></td><td>${u.blocked ? B('user_unblock', u.uid, 'Разблокировать', 'l') + '<div class="hint">' + esc(u.blocked) + '</div>' : B('user_block', u.uid, 'Заблокировать', 'r', 'data-prompt="Причина блокировки:"')}</td></tr>`).join('') || '<tr><td colspan="10" class="hint">Никого не найдено</td></tr>'}</table></div><div class="hint" style="margin-top:8px">Уровень: до 5 смен — Новичок, от 5 — Опытный, от 20 — Профи.</div></div>`;
 }
+async function openOrder(id) {
+  state.open = id; const r = await api('order', '?id=' + id), o = r.o; if (!r.ok) return closeModal();
+  const kv = (k, v) => `<span>${k}</span><span>${v}</span>`, pst = { pending: 'ожидает', succeeded: 'оплачен', failed: 'ошибка', cancelled: 'отменён' }, wk = o.workers;
+  $('#modal').innerHTML = `<div class="mbox"><h2>Заказ №${o.n} · ${esc(o.short)} <button class="btn s l" id="mx">Закрыть ✕</button></h2>
+    <div><span class="pill ${sc(o.status)}">${o.status}</span>${o.dispute ? ' <span class="pill pu">⚖️ ' + esc(o.dispute.reason || 'спор') + '</span>' : ''}${o.cancelReason ? ' <span class="pill rd">' + esc(o.cancelReason) + '</span>' : ''}</div>
+    <div class="kv2">${kv('Описание заявки', esc(o.desc) || '—')}${kv('Город, адрес', esc(o.city) + ', ' + esc(o.address) + (o.geo === 'city' ? ' <span class="hint">(на карте — центр города)</span>' : ''))}${kv('Дата и время', fd(o))}${kv('Телефон встречающего', esc(o.phone))}
+      ${kv('Время работы', esc(o.hours) + ' ч')}${kv('Ставка заказчика', rub(o.rate) + ' в час на человека')}${kv('Нужно людей', o.need)}${kv('Сумма заказчика', '<b>' + rub(o.total) + '</b>')}${kv('Исполнитель получит', rub(o.net) + ' <span class="hint">(комиссия ' + (o.feePct ?? 0) + '%: ' + rub(o.fee) + ' с человека)</span>')}
+      ${kv('Заказчик', esc(o.owner) + ' <span class="hint">' + esc(o.ownerId) + '</span>')}${kv('Создана', new Date(o.t).toLocaleString('ru-RU'))}${kv('Платежи', o.payments.map(p => (p.kind === 'ext' ? 'продление ' : 'заявка ') + rub(p.amount) + ' — ' + (pst[p.status] || p.status)).join('<br>') || 'оплата не подключена (заглушка)')}${o.refundDue ? kv('К возврату', rub(o.refundDue)) : ''}</div>
+    <h3 style="margin:6px 0 8px">Исполнители (${wk.length}/${o.need})</h3>${wk.length ? `<table><tr><th>Имя</th><th>ID</th><th>Статус</th><th>Начал</th><th>Закончил</th><th>Продление</th></tr>${wk.map(w => `<tr><td>${esc(w.name)}</td><td class="hint">${esc(w.uid)}</td><td>${w.finished ? '<span class="pill gr">закончил</span>' : w.started ? '<span class="pill bl">на смене</span>' : '<span class="pill gy">ждёт начала</span>'}</td><td>${w.started ? new Date(w.started).toLocaleString('ru-RU') : '—'}</td><td>${w.finished ? new Date(w.finished).toLocaleString('ru-RU') : '—'}</td><td>${w.extra ? '+' + w.extra + ' ч' : '—'}</td></tr>`).join('')}</table>` : '<div class="hint">Пока никто не взял заявку</div>'}
+    <h3 style="margin:16px 0 8px">Написать от имени администратора</h3>${r.chat.length ? `<div class="hint" style="margin-bottom:6px">Последние сообщения с заказчиком:</div><div style="max-height:140px;overflow:auto;margin-bottom:8px">${r.chat.map(m => `<div class="m ${m.f === 'a' ? 'a' : ''}" style="margin-bottom:4px">${esc(m.x)}</div>`).join('')}</div>` : ''}
+    <select id="mr" style="width:100%;margin-bottom:8px"><option value="${esc(o.ownerId)}">Заказчику: ${esc(o.owner)}</option>${wk.map(w => `<option value="${esc(w.uid)}">Исполнителю: ${esc(w.name)}</option>`).join('')}</select>
+    <textarea id="mt" rows="3" placeholder="Сообщение придёт в приложение и в Telegram"></textarea><div class="act" style="margin-top:8px"><button class="btn" id="ms" data-ord="${o.id}" data-short="${esc(o.short)}" data-n="${o.n}">Отправить</button>${orderActs(o)}</div></div>`;
+  $('#modal').hidden = false;
+}
+function closeModal() { state.open = null; $('#modal').hidden = true; }
 const tm = t => { const s = Math.max(0, Math.floor((Date.now() - t) / 1000)), f = n => String(n).padStart(2, '0'); return f(s / 3600 | 0) + ':' + f(s % 3600 / 60 | 0) + ':' + f(s % 60); };
 function badges(b) { $('#nav').querySelectorAll('[data-b]').forEach(e => { const n = b[e.dataset.b]; e.textContent = n || ''; e.hidden = !n; }); }
 function nav() {
@@ -189,8 +210,11 @@ document.addEventListener('click', async e => {
   const c = e.target.closest('[data-chat]'); if (c) { state.chat = c.dataset.chat; return render(); }
   const b = e.target.closest('[data-a]'); if (b) {
     const p = { id: b.dataset.id, uid: b.dataset.id }; if (b.dataset.prompt) { const r = prompt(b.dataset.prompt, ''); if (r === null) return; p.reason = r; } if (b.dataset.conf && !confirm(b.dataset.conf)) return;
-    const j = await act(b.dataset.a, p); toast(j.ok ? 'Готово' : j.err || 'Не удалось выполнить'); return render();
+    const j = await act(b.dataset.a, p); toast(j.ok ? 'Готово' : j.err || 'Не удалось выполнить'); await render(); if (state.open) openOrder(state.open); return;
   }
+  if (e.target.id === 'mx' || e.target.id === 'modal') return closeModal();
+  if (e.target.id === 'ms') { const t = $('#mt').value.trim(); if (!t) return toast('Введите сообщение'); const b2 = e.target, j = await act('chat_send', { uid: $('#mr').value, text: `По заявке №${b2.dataset.n} «${b2.dataset.short}»: ${t}` }); toast(j.ok ? 'Сообщение отправлено' : 'Не удалось отправить'); if (j.ok) openOrder(+b2.dataset.ord); return; }
+  const ro = e.target.closest('[data-order]'); if (ro && !e.target.closest('button,a,input,select')) return openOrder(+ro.dataset.order);
   if (e.target.id === 'cs') { const t = $('#ct').value.trim(); if (!t) return; const j = await act('chat_send', { uid: state.chat, text: t }); toast(j.ok ? 'Отправлено' : 'Не удалось отправить'); return render(); }
   if (e.target.id === 'bs') { const t = $('#bt').value.trim(); if (!t) return toast('Введите текст'); if (!confirm('Отправить рассылку?')) return; const j = await act('broadcast', { aud: $('#aud').value, text: t }); if (j.ok) { $('#bt').value = ''; toast('Рассылка поставлена в очередь: ' + j.count + ' получателей'); } else toast('Не удалось отправить'); return; }
   if (e.target.id === 'ss') { const j = await act('settings', { fee: $('#sf').value, min: $('#sm').value }); toast(j.ok ? 'Сохранено' : 'Проверьте значения (комиссия 0–50%)'); return; }
@@ -198,7 +222,7 @@ document.addEventListener('click', async e => {
 $('#days').onchange = e => { days = +e.target.value; render(); };
 $('#bell').onclick = () => go('dashboard');
 document.addEventListener('input', e => { if (e.target.id === 'q') { state.q = e.target.value; clearTimeout(go.t); go.t = setTimeout(async () => { const pos = e.target.selectionStart; await render(); const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 350); } });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'ct') $('#cs').click(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); if (e.key === 'Enter' && e.target.id === 'ct') $('#cs').click(); });
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => e.textContent = tm(+e.dataset.t)), 1000);
 setInterval(() => { if (!$('#app').hidden && ['dashboard', 'orders', 'shifts', 'finance', 'users', 'workers'].includes(page) && !document.activeElement.matches('input,textarea,select')) render(); }, 20000);
 api('dashboard').then(() => { $('#app').hidden = false; go('dashboard'); }).catch(() => {});
