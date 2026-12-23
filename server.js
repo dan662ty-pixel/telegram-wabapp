@@ -56,7 +56,16 @@ const UA = { 'User-Agent': 'trudpro/1.0 (' + (process.env.CONTACT_EMAIL || 'ук
 const norm = x => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');
 async function nom(p) { if (gcache[p]) return gcache[p]; try { const j = await (await fetch('https://nominatim.openstreetmap.org/' + p, { headers: UA, signal: AbortSignal.timeout(6000) })).json(); gcache[p] = j; return j; } catch (e) { return null; } }
 const cityOf = a => (a && (a.city || a.town || a.village || a.municipality || a.county || a.state)) || '';
-async function geocode(q, extra = '') { const j = await nom(`search?format=json&limit=1&addressdetails=1&accept-language=ru&q=${encodeURIComponent(q)}${extra}`); const r = j && j[0]; return r ? { lat: +r.lat, lng: +r.lon, city: cityOf(r.address) } : null; }
+async function geocode(q, extra = '', near) { // лучший из 5 вариантов: сначала с номером дома, затем ближайший к центру города
+  const j = await nom(`search?format=json&limit=5&addressdetails=1&accept-language=ru&q=${encodeURIComponent(q)}${extra}`);
+  if (!Array.isArray(j) || !j.length) return null;
+  const l = j.map(r => ({ lat: +r.lat, lng: +r.lon, city: cityOf(r.address), exact: !!(r.address && r.address.house_number) }));
+  l.sort((a, b) => (b.exact - a.exact) || (near ? km(a.lat, a.lng, near.lat, near.lng) - km(b.lat, b.lng, near.lat, near.lng) : 0));
+  return l[0];
+}
+function expandAddr(a) { // «ул.» → «улица» и т.п.: так адрес находится точнее
+  return String(a).replace(/(?<![а-яё])ул\.?\s/gi, 'улица ').replace(/(?<![а-яё])(пр-т|пр-кт|просп)\.?\s/gi, 'проспект ').replace(/(?<![а-яё])пер\.?\s/gi, 'переулок ').replace(/(?<![а-яё])наб\.?\s/gi, 'набережная ').replace(/(?<![а-яё])ш\.?\s/gi, 'шоссе ').replace(/(?<![а-яё])б-р\.?\s/gi, 'бульвар ').replace(/(?<![а-яё])пл\.?\s/gi, 'площадь ');
+}
 const km = (a, b, c, e) => { const r = x => x * Math.PI / 180, h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(e - b) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
 function cleanAddr(a) { return String(a).replace(/(?<![а-яёa-z])(кв|квартира|оф|офис|эт|этаж|подъезд|под|комн)\.?\s*\d+[а-яa-z]?/gi, '').replace(/(?<![а-яёa-z])д(ом)?\.?\s*(?=\d)/gi, '').replace(/[,;]\s*[,;]+/g, ',').replace(/[,;\s]+$/g, '').replace(/\s+/g, ' ').trim(); }
 const cityCenters = {};
@@ -66,21 +75,21 @@ async function yandex(q) { // необязательный точный геок
     const j = await (await fetch(`https://geocode-maps.yandex.ru/1.x/?apikey=${process.env.YANDEX_GEOCODER_KEY}&format=json&results=1&lang=ru_RU&geocode=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(5000) })).json();
     const g = j.response.GeoObjectCollection.featureMember[0]?.GeoObject; if (!g) return null;
     const [lng, lat] = g.Point.pos.split(' ').map(Number), m = g.metaDataProperty.GeocoderMetaData;
-    return { lat, lng, geo: ['exact', 'number', 'near', 'street'].includes(m.precision) ? 'addr' : 'city' };
+    return { lat, lng, geo: ['exact', 'number', 'near'].includes(m.precision) ? 'addr' : m.precision === 'street' ? 'street' : 'city' };
   } catch (e) { return null; }
 }
-async function locate(o) { // координаты заявки по адресу внутри её города; если адрес не найден — центр города (geo:'city')
-  const addr = cleanAddr(o.address), c = await cityCenter(o.city), canon = (c && c.city) || '';
+async function locate(o) { // координаты по адресу внутри города: addr — дом, street — улица, city — центр города
+  const addr = expandAddr(cleanAddr(o.address)), c = await cityCenter(o.city), canon = (c && c.city) || '';
   if (process.env.YANDEX_GEOCODER_KEY) { const y = await yandex(`${o.city}, ${addr}`); if (y && (!c || km(y.lat, y.lng, c.lat, c.lng) < 80)) return { lat: y.lat, lng: y.lng, geo: y.geo, cityCanon: canon }; }
   const cc = process.env.GEO_COUNTRY || 'ru', box = c ? `&viewbox=${c.lng - 0.5},${c.lat + 0.35},${c.lng + 0.5},${c.lat - 0.35}&bounded=1` : '';
-  let g = await geocode(`${addr}, ${o.city}`, `&countrycodes=${cc}${box}`);
-  if (!g && box) g = await geocode(`${addr}, ${o.city}`, `&countrycodes=${cc}`);
+  let g = await geocode(`${addr}, ${o.city}`, `&countrycodes=${cc}${box}`, c);
+  if (!g && box) g = await geocode(`${addr}, ${o.city}`, `&countrycodes=${cc}`, c);
   if (g && c && km(g.lat, g.lng, c.lat, c.lng) > 80) g = null; // нашлось в другом городе — не доверяем
-  if (g) return { lat: g.lat, lng: g.lng, geo: 'addr', cityCanon: canon || g.city };
+  if (g) return { lat: g.lat, lng: g.lng, geo: g.exact ? 'addr' : 'street', cityCanon: canon || g.city };
   return c ? { lat: c.lat, lng: c.lng, geo: 'city', cityCanon: canon } : null;
 }
 async function regeocode() { // при старте уточняем координаты заявок, найденных неточно
-  const list = db.orders.filter(o => o.status !== 'done' && o.status !== 'cancelled' && o.geo !== 'addr').slice(-40);
+  const list = db.orders.filter(o => o.status !== 'done' && o.status !== 'cancelled' && !['addr', 'pin'].includes(o.geo)).slice(-40);
   for (const o of list) { const g = await locate(o); if (g) { o.lat = g.lat; o.lng = g.lng; o.geo = g.geo; if (g.cityCanon) o.cityKey = norm(g.cityCanon); } await new Promise(r => setTimeout(r, 1200)); }
   if (list.length) await save();
 }
@@ -154,14 +163,29 @@ const A = {
     const o = { id: newId(), owner: u, desc: s('desc', 2000), short: s('short', 100), city: s('city', 80), address: s('address', 200), phone: s('phone', 40), date: s('date', 10), time: s('time', 5), hours: Number(d.hours) || 0, rate: Number(d.rate) || 0, need: Math.min(4, Math.max(1, parseInt(d.need) || 1)), status: 'open', workers: [] };
     if (!o.desc || !o.short || !o.city || !o.address || !o.phone || !/^\d{4}-\d{2}-\d{2}$/.test(o.date) || !/^\d{2}:\d{2}$/.test(o.time) || o.date < new Date(Date.now() - 864e5).toISOString().slice(0, 10) || !(o.rate > 0) || !(o.hours >= 2 && o.hours <= 24)) return { ok: false };
     o.pay = Math.round(o.rate * o.hours); const fp = curFee(); o.fee = Math.round(o.pay * fp / 100); o.feePct = fp; o.net = o.pay - o.fee; o.total = o.pay * o.need; // заказчик платит полную сумму, рабочий получает net // оплата рабочему и итог заказчика считаются на сервере
+    const pl = Number(d.lat), pg = Number(d.lng), pinned = d.lat != null && d.lat !== '' && isFinite(pl) && isFinite(pg) && Math.abs(pl) <= 90 && Math.abs(pg) <= 180; // точка, подтверждённая заказчиком на карте
+    const c0 = pinned ? await cityCenter(o.city) : null;
+    if (pinned && c0 && km(pl, pg, c0.lat, c0.lng) > 200) return { ok: false, err: 'Метка на карте слишком далеко от указанного города. Проверьте место.' };
     o.cid = String(d.cid || '').slice(0, 40); o.sig = [o.short, o.desc, o.city, o.address, o.phone, o.date, o.time, o.hours, o.rate, o.need].join('|');
     const dup = db.orders.find(x => x.owner === u && ((o.cid && x.cid === o.cid) || (Date.now() - x.id < 60000 && x.sig === o.sig))); // защита от дублей: двойное нажатие, повторный запрос
     if (dup) return { ok: true, id: dup.id, pid: dup.pid };
+    o.id = newId(); // номер выдаётся уже после проверки на дубли
     if (PAY_ON) { o.status = 'awaiting_payment'; const p = newPayment({ kind: 'order', orderId: o.id, amount: o.total }); o.pid = p.id; } // заявка станет видна рабочим после оплаты
     o.cityKey = norm(o.city); db.orders.push(o); // сначала сохраняем заявку, потом определяем координаты
-    const g = await locate(o); if (g) { o.lat = g.lat; o.lng = g.lng; o.geo = g.geo; if (g.cityCanon) o.cityKey = norm(g.cityCanon); }
+    if (pinned) { o.lat = pl; o.lng = pg; o.geo = 'pin'; if (c0 && c0.city) o.cityKey = norm(c0.city); }
+    else { const g = await locate(o); if (g) { o.lat = g.lat; o.lng = g.lng; o.geo = g.geo; if (g.cityCanon) o.cityKey = norm(g.cityCanon); } }
     if (PAY_ON) return { ok: true, id: o.id, pid: o.pid };
     notify('w', `Новая заявка: ${o.short} — вы получите ${o.net} ₽ за ${o.hours} ч`, u); return { ok: true, id: o.id }; // без платёжной системы — публикуется сразу (заглушка)
+  },
+  async geo(u, b) { // подсказка для карты: где, по мнению сервера, находится адрес
+    const city = String(b.city || '').slice(0, 80), address = String(b.address || '').slice(0, 200);
+    if (!city || !address) return { ok: false };
+    const g = await locate({ city, address }); return g ? { ok: true, lat: g.lat, lng: g.lng, geo: g.geo } : { ok: false };
+  },
+  setpin(u, b) { // заказчик уточняет место своей заявки на карте
+    const o = ord(b.id), lat = Number(b.lat), lng = Number(b.lng);
+    if (!o || o.owner !== u || o.status === 'done' || o.status === 'cancelled' || !isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return { ok: false, err: 'Не удалось сохранить место' };
+    o.lat = lat; o.lng = lng; o.geo = 'pin'; return { ok: true };
   },
   take(u, b) {
     const o = ord(b.id);

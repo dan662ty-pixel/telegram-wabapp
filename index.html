@@ -53,7 +53,7 @@ h1{font-size:23px;font-weight:800;letter-spacing:-.3px}h2{font-size:21px;font-we
 .chip{background:var(--acl);color:var(--ac);border-radius:16px;padding:6px 12px;font-size:12px;font-weight:600}
 .chip.on{background:var(--ac);color:#fff}.seg2{display:flex;gap:8px}
 .rolesel{appearance:none;-webkit-appearance:none;background:var(--acl) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236a2ee8' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--ac);border:0;border-radius:14px;padding:6px 30px 6px 12px;font:inherit;font-weight:600;font-size:14px;margin-top:6px}
-#map{position:relative;z-index:0;height:300px;border-radius:20px;margin:10px 0}
+#map,#pinmap{position:relative;z-index:0;height:300px;border-radius:20px;margin:10px 0}
 .bk{background:none;color:var(--ac);padding:0;margin-bottom:10px;font-size:15px;font-weight:600}
 .bar{height:8px;background:var(--acl);border-radius:6px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--ac)}
 .bubble{background:var(--card);border:1px solid var(--ln);border-radius:20px 20px 20px 6px;padding:14px;white-space:pre-wrap;margin:12px 0 14px;box-shadow:var(--sh)}
@@ -121,7 +121,7 @@ const load = () => DB || { orders: [], bal: {}, earn: [], notes: [], seen: {}, c
 
 /* ===== Состояние ===== */
 let role = localStorage.getItem('role_' + uid) || '';
-let v = { p: 'home', id: null }, draft = {}, checked = false, per = 1, lastToast = -1, invW = null, extH = 1, waitPid = null, sortBy = 'new';
+let v = { p: 'home', id: null }, draft = {}, checked = false, per = 1, lastToast = -1, invW = null, extH = 1, waitPid = null, sortBy = 'new', pin = null, pinCtx = null;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const go = (p, id = null) => { v = { p, id }; render(); window.scrollTo(0, 0); };
@@ -196,7 +196,7 @@ const xn = (o, h) => xg(o, h) - Math.round(xg(o, h) * (o.feePct ?? 0) / 100);
 const dist = (a, b, c, e) => { const r = x => x * Math.PI / 180, h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(e - b) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
 const near = (o, l) => (l.key && o.cityKey === l.key) || (o.lat != null && l.lat != null && dist(o.lat, o.lng, l.lat, l.lng) <= 40); // тот же город или не дальше 40 км
 const cityOrders = d => d.loc ? d.orders.filter(o => o.status === 'open' && !mine(o) && ((!o.cityKey && o.lat == null) || near(o, d.loc))) : [];
-const mapList = d => cityOrders(d).map(wCard).join('') || '<p class="hint" style="text-align:center;margin:14px 0">В вашем городе пока нет заявок</p>';
+const mapList = d => { const l = cityOrders(d), un = l.filter(o => o.lat == null).length; return (un ? `<div class="note" style="margin:6px 2px">Без точки на карте: ${un} (они есть в списке ниже)</div>` : '') + (l.map(wCard).join('') || '<p class="hint" style="text-align:center;margin:14px 0">В вашем городе пока нет заявок</p>'); };
 const extCard = (o, w) => w.ext
   ? `<div class="card"><b>Продление +${w.ext.h} ч</b><div class="hint">Ждём подтверждения заказчика. Вы получите +${xn(o, w.ext.h)} ₽</div></div>`
   : `<div class="card"><b>Продлить смену</b>${w.extra ? `<div class="hint">Уже продлено на +${w.extra} ч</div>` : ''}<div class="hint" style="margin:4px 0 8px">На сколько часов?</div><div class="seg2">${[1, 2, 3, 4].map(h => `<button class="chip ${extH === h ? 'on' : ''}" onclick="extH=${h};render()">${h} ч</button>`).join('')}</div><div class="hint" style="margin:8px 0">Вы получите +${xn(o, extH)} ₽</div><button class="btn sec" style="margin:0" onclick="extend(${o.id})">Запросить продление на ${extH} ч</button></div>`;
@@ -269,7 +269,7 @@ const P = {
   'c-order'(d) {
     const o = d.orders.find(x => x.id === v.id); if (!o) return bk('list');
     const st = o.workers.map(w => w.started).filter(Boolean), all = o.workers.length && o.workers.every(w => w.finished);
-    return `${bk('list')}<h2>${esc(o.short)}</h2><div class="hint" style="margin-bottom:12px">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint" style="margin-bottom:8px">${o.date ? '📅 ' + esc(when(o)) + ' · ' : ''}🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч</div>${copyBtns(o)}
+    return `${bk('list')}<h2>${esc(o.short)}</h2><div class="hint" style="margin-bottom:12px">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint" style="margin-bottom:8px">${o.date ? '📅 ' + esc(when(o)) + ' · ' : ''}🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч</div>${copyBtns(o)}${fin(o) ? '' : `<button class="btn sec" style="margin:0 0 12px" onclick="fixPin(${o.id})">📍 Уточнить место на карте</button>`}
       <div class="hero ac"><div class="sub">Набрано людей</div><div class="big">${o.workers.length}/${o.need}</div><div class="sub">${stat(o)}</div></div>
       <div class="card row"><span>Сумма заявки</span><b>${esc(o.total)} ₽</b></div>
       ${o.status === 'awaiting_payment' ? `<div class="card"><b>Ожидает оплаты</b><div class="hint">Рабочие увидят заявку после оплаты</div><button class="btn" onclick="startCheckout('${o.pid}')">Оплатить ${esc(o.total)} ₽</button></div>` : ''}
@@ -293,6 +293,15 @@ const P = {
     return `<h2 style="margin-bottom:12px">Избранное</h2>` + (f.map(id => `<div class="card"><div class="row"><b>${esc(nm(d, id))}</b><button class="chip" onclick="fav('${id}')">★ Убрать</button></div>` +
       (invW === id ? (open.length ? open.map(o => `<button class="btn sec" onclick="invite('${id}',${o.id})">Пригласить на «${esc(o.short)}» (${o.workers.length}/${o.need})</button>`).join('') + `<button class="btn s" style="margin-top:8px" onclick="invW=null;render()">Отмена</button>` : `<div class="hint" style="margin-top:8px">Нет открытых заявок. Создайте заявку и пригласите после оплаты.</div>`)
         : `<button class="btn" onclick="invW='${id}';render()">Пригласить на смену</button>`) + `</div>`).join('') || `<p class="hint" style="text-align:center;margin-top:30px">Нажимайте ☆ у рабочих в карточке смены, чтобы сохранить их здесь</p>`);
+  },
+  'c-pin'() {
+    const back = pinCtx ? `go('c-order',${pinCtx.order})` : `go('c-form')`, head = `<div class="row" style="margin-bottom:10px"><button class="ib" onclick="${back}">‹</button><h2 style="flex:1;text-align:center;margin-right:54px">Место на карте</h2></div>`;
+    if (!pin || pin.loading) return head + '<div class="card">⏳ Ищем адрес на карте…</div>';
+    const q = pinCtx ? (load().orders.find(x => x.id === pinCtx.order) || {}).address : [draft.address, draft.city].filter(Boolean).join(', ');
+    return head + `<div class="hint">Проверьте, что метка стоит на нужном доме. Нажмите на карту или перетащите метку, чтобы поставить её точно.</div><div id="pinmap"></div>
+      ${['city', 'default', 'device'].includes(pin.from) ? '<div class="err">Адрес найден неточно. Передвиньте метку на нужное место.</div>' : pin.from === 'street' ? '<div class="note">Найдена улица. Если нужно, поставьте метку точнее.</div>' : ''}
+      <div class="row" style="gap:8px"><input id="pinq" value="${esc(q || '')}" placeholder="Найти адрес" style="margin:0"><button class="btn s" onclick="pinSearch()">Найти</button></div>
+      <button class="btn" onclick="pinOk()">Подтвердить место</button>`;
   },
   'c-wait'() {
     return `<div class="row" style="margin-bottom:10px"><button class="ib" onclick="go('list')">‹</button><h2 style="flex:1;text-align:center;margin-right:54px">Оплата заказа</h2></div>
@@ -345,7 +354,7 @@ const P = {
 
 function render() {
   const d = load(); $('#app').innerHTML = (NETERR ? `<div class="err">⚠️ ${esc(NETERR)}</div>` : '') + P[v.p](d);
-  $('#nav').innerHTML = navHtml(load()); toasts(d); if (v.p === 'map') drawMap(d);
+  $('#nav').innerHTML = navHtml(load()); toasts(d); if (v.p === 'map') drawMap(d); if (v.p === 'c-pin') drawPin();
   if (v.p === 'chat') window.scrollTo(0, document.body.scrollHeight);
 }
 
@@ -365,11 +374,11 @@ function markers(d) {
   const list = cityOrders(d), loc = d.loc, sig = list.map(o => [o.id, o.workers.length, o.lat, o.lng].join(':')).join();
   if (LAYER._sig === sig) return; LAYER._sig = sig; LAYER.clearLayers();
   const groups = {}, pts = [];
-  list.forEach(o => { const lat = o.lat ?? loc.lat, lng = o.lng ?? loc.lng, k = lat.toFixed(4) + ',' + lng.toFixed(4); (groups[k] = groups[k] || []).push({ o, lat, lng }); });
+  list.filter(o => o.lat != null).forEach(o => { const lat = o.lat, lng = o.lng, k = lat.toFixed(4) + ',' + lng.toFixed(4); (groups[k] = groups[k] || []).push({ o, lat, lng }); });
   Object.values(groups).forEach(g => g.forEach((x, i) => { // заявки с одинаковыми координатами раскладываются кружком, чтобы видеть все
     const n = g.length, r = n > 1 ? 0.0004 + 0.00012 * n : 0, a = 2 * Math.PI * i / n, lat = x.lat + r * Math.sin(a), lng = x.lng + r * Math.cos(a) / Math.cos(x.lat * Math.PI / 180);
     pts.push([lat, lng]);
-    L.marker([lat, lng]).addTo(LAYER).bindPopup(`<b>${esc(x.o.short)}</b><br>${esc(netOf(x.o))} ₽ · ${x.o.workers.length}/${x.o.need}<br>📍 ${esc(x.o.address)}${x.o.geo === 'addr' ? '' : '<br><i>Примерное положение (по городу)</i>'}<br><a href="#" onclick="go('w-order',${x.o.id});return false">Открыть</a>`);
+    L.marker([lat, lng]).addTo(LAYER).bindPopup(`<b>${esc(x.o.short)}</b><br>${esc(netOf(x.o))} ₽ · ${x.o.workers.length}/${x.o.need}<br>📍 ${esc(x.o.address)}${x.o.geo === 'addr' || x.o.geo === 'pin' ? '' : x.o.geo === 'street' ? '<br><i>Примерное положение (улица)</i>' : '<br><i>Примерное положение (по городу)</i>'}<br><a href="#" onclick="go('w-order',${x.o.id});return false">Открыть</a>`);
   }));
   if (!LAYER._fit && pts.length && MAP) { MAP.fitBounds(L.latLngBounds([...pts, [loc.lat, loc.lng]]), { padding: [30, 30], maxZoom: 15 }); LAYER._fit = true; } // показать все заявки
 }
@@ -397,6 +406,49 @@ async function setCity() {
   const j = await act('loc', { city: c }); if (!j.ok) alert(j.err || 'Город не найден');
 }
 
+/* ===== Выбор места на карте (заказчик) ===== */
+const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
+async function nomC(q, extra = '') { try { const r = await withTimeout(fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&addressdetails=1&accept-language=ru&countrycodes=ru&q=' + encodeURIComponent(q) + extra), 6000); return r && r.ok ? await r.json() : []; } catch (e) { return []; } }
+async function findAddr(city, addr) { // поиск адреса: браузер (у каждого свой IP) → сервер → центр города → геолокация → Москва
+  const a = String(addr || '').replace(/(^|[\s,])(кв|квартира|оф|офис|эт|этаж|подъезд|комн)\.?\s*\d+[а-яa-z]?/gi, '$1').replace(/[,;\s]+$/g, '').trim();
+  let c = null; if (city) { const j = await nomC(city); if (j[0]) c = { lat: +j[0].lat, lng: +j[0].lon }; }
+  const box = c ? `&viewbox=${c.lng - 0.5},${c.lat + 0.35},${c.lng + 0.5},${c.lat - 0.35}&bounded=1` : '';
+  const pick = j => { const l = (j || []).map(r => ({ lat: +r.lat, lng: +r.lon, exact: !!(r.address && r.address.house_number) })); l.sort((x, y) => (y.exact - x.exact) || (c ? dist(x.lat, x.lng, c.lat, c.lng) - dist(y.lat, y.lng, c.lat, c.lng) : 0)); return l[0]; };
+  let g = a ? pick(await nomC(city ? a + ', ' + city : a, box)) : null;
+  if (!g && a && box) { g = pick(await nomC(a + ', ' + city)); if (g && c && dist(g.lat, g.lng, c.lat, c.lng) > 60) g = null; }
+  if (g) return { lat: g.lat, lng: g.lng, from: g.exact ? 'addr' : 'street' };
+  if (city && a) { const s = await call('geo', { city, address: a }); if (s.ok) return { lat: s.lat, lng: s.lng, from: s.geo }; }
+  if (c) return { ...c, from: 'city' };
+  const p = await geo(); if (p) return { ...p, from: 'device' };
+  return { lat: 55.7558, lng: 37.6173, from: 'default' };
+}
+async function toPin() {
+  pinCtx = null; const key = [draft.city, draft.address].join('|');
+  if (draft.lat != null && draft.pinFor === key) { pin = { lat: draft.lat, lng: draft.lng, from: 'pin' }; return go('c-pin'); }
+  pin = { loading: true }; go('c-pin'); pin = await findAddr(draft.city, draft.address); render();
+}
+async function fixPin(id) {
+  const o = load().orders.find(x => x.id === id); if (!o) return; pinCtx = { order: id };
+  if (o.lat != null) { pin = { lat: o.lat, lng: o.lng, from: 'pin' }; return go('c-pin'); }
+  pin = { loading: true }; go('c-pin'); pin = await findAddr(o.city, o.address); render();
+}
+async function pinSearch() { const q = $('#pinq').value.trim(); if (!q) return; const city = pinCtx ? '' : draft.city; pin = { loading: true }; render(); pin = await findAddr(city, q); render(); }
+async function pinOk() {
+  if (['default'].includes(pin.from)) return alert('Поставьте метку на нужное место: нажмите на карту.');
+  if (pinCtx) { const id = pinCtx.order, j = await act('setpin', { id, lat: pin.lat, lng: pin.lng }); if (!j.ok) return alert(j.err || 'Не удалось сохранить место'); pinCtx = null; toast('Место на карте сохранено'); return go('c-order', id); }
+  draft.lat = pin.lat; draft.lng = pin.lng; draft.pinFor = [draft.city, draft.address].join('|'); checked = false; go('c-check');
+}
+let PM = null, PMK = null;
+function drawPin() {
+  const el = $('#pinmap'); if (!el || !window.L || !pin || pin.loading) return;
+  if (PM) PM.remove();
+  PM = L.map(el).setView([pin.lat, pin.lng], ['addr', 'pin'].includes(pin.from) ? 17 : pin.from === 'street' ? 16 : 12);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(PM);
+  PMK = L.marker([pin.lat, pin.lng], { draggable: true }).addTo(PM);
+  const set = ll => { pin.lat = ll.lat; pin.lng = ll.lng; pin.from = 'pin'; };
+  PMK.on('dragend', () => set(PMK.getLatLng())); PM.on('click', e => { PMK.setLatLng(e.latlng); set(e.latlng); });
+}
+
 /* ===== Действия ===== */
 const payOne = d => Math.round(d.rate * d.hours), payAll = d => payOne(d) * d.need;
 function check() {
@@ -409,14 +461,14 @@ function check() {
   if (!(new Date(draft.date + 'T' + draft.time) > new Date())) return alert('Дата и время должны быть в будущем');
   if (!(h >= 2 && h <= 24)) return alert('Оформление возможно минимально от двух часов (максимум 24)');
   if (!(r > 0)) return alert('Укажите ставку за час');
-  draft.hours = h; draft.rate = r; checked = false; go('c-check');
+  draft.hours = h; draft.rate = r; checked = false; toPin(); // сначала подтверждаем место на карте
 }
 let paying = false;
 async function pay() {
   if (paying) return; paying = true; // повторные нажатия игнорируются
   try {
     const j = await act('pay', { draft });
-    if (!j.ok) { alert('Не удалось создать заявку'); return go('c-check'); }
+    if (!j.ok) { alert(j.err || 'Не удалось создать заявку'); return go('c-check'); }
     draft = {}; checked = false;
     if (j.pid) return startCheckout(j.pid); // оплата подключена: открываем страницу оплаты
     go('list');                            // иначе заявка уже опубликована (заглушка)
@@ -453,7 +505,9 @@ function shareOrder(id) {
 }
 function repeatOrder(id) { // «Создать такую же»: форма заполняется данными заказа, дату и время нужно указать заново
   const o = load().orders.find(x => x.id === id); if (!o) return;
-  draft = { desc: o.desc, short: o.short, city: o.city, address: o.address, phone: o.phone, hours: o.hours, rate: o.rate, need: o.need, date: '', time: '' }; checked = false; go('c-form');
+  draft = { desc: o.desc, short: o.short, city: o.city, address: o.address, phone: o.phone, hours: o.hours, rate: o.rate, need: o.need, date: '', time: '' };
+  if (o.lat != null) { draft.lat = o.lat; draft.lng = o.lng; draft.pinFor = [o.city, o.address].join('|'); } // то же место — метку заново ставить не нужно
+  checked = false; go('c-form');
 }
 async function openDispute(id) {
   const ok = tg?.showConfirm ? await new Promise(r => tg.showConfirm('Открыть спор по этой заявке? Администратор вмешается и примет решение.', r)) : confirm('Открыть спор по этой заявке?');
@@ -487,7 +541,7 @@ async function send(tid) {
 /* ===== Реальное время (опрос сервера) ===== */
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => e.textContent = clock(Date.now() - e.dataset.t)), 1000);
 const tick = async () => {
-  if (v.p === 'c-form' || v.p === 'w-pay') return;
+  if (v.p === 'c-form' || v.p === 'w-pay' || v.p === 'c-pin') return;
   await sync();
   if (v.p === 'map') { const d = load(); markers(d); const l = $('#maplist'); if (l) l.innerHTML = mapList(d); $('#nav').innerHTML = navHtml(d); toasts(d); return; }
   if (v.p === 'chat') { const d = load(), tid = isAdmin && v.id ? v.id : uid; $('#msgs').innerHTML = msgs(d, tid); $('#nav').innerHTML = navHtml(d); toasts(d); }

@@ -73,7 +73,7 @@ module.exports = function (ctx) {
     },
     order(q) { // подробная карточка заявки
       const o = ord(q.get('id')); if (!o) return { ok: false };
-      return { ok: true, o: { ...row(o), desc: o.desc, net: o.net, fee: o.fee, feePct: o.feePct, geo: o.geo || '', payments: db.payments.filter(p => p.orderId === o.id).map(p => ({ kind: p.kind, amount: p.amount, status: p.status })) }, chat: (db.chat[o.owner] || []).slice(-12) };
+      return { ok: true, o: { ...row(o), desc: o.desc, net: o.net, fee: o.fee, feePct: o.feePct, geo: o.geo || '', lat: o.lat, lng: o.lng, payments: db.payments.filter(p => p.orderId === o.id).map(p => ({ kind: p.kind, amount: p.amount, status: p.status })) }, chat: (db.chat[o.owner] || []).slice(-12) };
     },
     support() { return { chats: chats(), disputes: db.orders.filter(o => o.dispute && !final(o)).map(row) }; },
     chat(q) { const uid = q.get('uid'); return { uid, name: nm(uid), msgs: (db.chat[uid] || []).slice(-100) }; },
