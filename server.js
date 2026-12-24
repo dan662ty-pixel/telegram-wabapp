@@ -4,35 +4,39 @@
 // Положите рядом index.html и payments.js. Для теста в обычном браузере добавьте DEV=1 (только без реальных платежей).
 // Оплата: PAYMENTS_ENABLED=true PAYMENT_PROVIDER=имя PROVIDER_WEBHOOK_SECRET=... (см. payments.js), MIN_WITHDRAW=100.
 // FEE_PERCENT=10 (по умолчанию) — комиссия сервиса, которая удерживается с оплаты рабочего.
-// Таблица в Supabase (SQL Editor):
-//   create table app_state (id int primary key, data jsonb not null default '{}');
-//   alter table app_state enable row level security;   -- без политик: доступ только у сервера
-const http = require('http'), fs = require('fs'), crypto = require('crypto'), path = require('path');
+// Таблицы в Supabase (SQL Editor) — см. README:
+//   create table if not exists app_shards (key text primary key, data jsonb not null);  alter table app_shards enable row level security;
+// Необязательные переменные: MIN_RATE=450, AUTO_CONFIRM_MIN=15, CONTACT_EMAIL, YANDEX_GEOCODER_KEY, TRUST_PROXY_HOPS=1.
+const http = require('http'), fs = require('fs'), crypto = require('crypto'), path = require('path'), zlib = require('zlib');
 const BOT = process.env.BOT_TOKEN, WEBAPP = process.env.WEBAPP_URL, PORT = process.env.PORT || 3000, DEV = process.env.DEV === '1';
 const ADMINS = (process.env.ADMIN_IDS || '').split(',').map(s => s.trim()).filter(Boolean).map(a => /^(tg|u)/.test(a) ? a : 'tg' + a);
 const FEE_PERCENT = Number(process.env.FEE_PERCENT ?? 10); // комиссия сервиса, %
 const SB = process.env.SUPABASE_URL, SBK = process.env.SUPABASE_KEY; // ключ service_role хранится ТОЛЬКО на сервере
-let pay; try { pay = require('./payments'); } catch (e) { console.warn('payments.js не найден: оплата отключена'); pay = { enabled: () => false }; }
+let pay; try { pay = require(process.env.PAYMENTS_MODULE || './payments'); } catch (e) { console.warn('payments.js не найден: оплата отключена'); pay = { enabled: () => false }; }
 const PAY_ON = pay.enabled(), MIN_WITHDRAW = Number(process.env.MIN_WITHDRAW ?? 100);
+const MIN_RATE = Number(process.env.MIN_RATE ?? 450), MAX_RATE = 100000, AUTO_MIN = Number(process.env.AUTO_CONFIRM_MIN ?? 15); // минимальная ставка, ₽/час; автозакрытие смены, минут
+if (DEV && (WEBAPP || process.env.RENDER || PAY_ON)) { console.error('DEV=1 нельзя включать в рабочей среде: любой сможет выдать себя за администратора. Уберите переменную DEV.'); process.exit(1); }
 if (PAY_ON && (DEV || !SB || !BOT)) { console.error('Для реальных платежей нужны BOT_TOKEN и Supabase, а DEV должен быть выключен'); process.exit(1); }
-const lastWarn = {}, hits = {};
+const lastWarn = {}, hits = {}, lim = {};
+function limited(u, k, max, ms = 60000) { const key = u + '|' + k, now = Date.now(), a = (lim[key] = (lim[key] || []).filter(t => now - t < ms)); if (a.length >= max) return true; a.push(now); return false; } // true — лимит исчерпан
 let BOT_USER = ''; // ограничение частоты запросов
 let db = { orders: [], bal: {}, earn: [], notes: [], seen: {}, chat: {}, names: {}, workers: [], locs: {}, favs: {}, settings: {}, blocked: {}, payments: [], ledger: [], events: {}, payout: {}, payouts: [] };
-const sb = (method, qs, body, extra) => fetch(`${SB}/rest/v1/app_state${qs}`, { method, headers: { apikey: SBK, Authorization: 'Bearer ' + SBK, 'content-type': 'application/json', ...extra }, body: body && JSON.stringify(body) });
-async function init() { // загрузка данных из Supabase при старте
-  const j = await (await sb('GET', '?id=eq.1&select=data')).json();
-  if (!Array.isArray(j)) throw new Error('Supabase: ' + JSON.stringify(j));
-  if (j[0]) Object.assign(db, j[0].data);
-}
-let queue = Promise.resolve(); // записи идут строго по очереди
-const save = () => { queue = queue.then(() => sb('POST', '?on_conflict=id', { id: 1, data: db }, { Prefer: 'resolution=merge-duplicates' }).then(async r => { if (!r.ok) console.error('Supabase:', await r.text()); })).catch(e => console.error(e)); return queue; };
+const store = require('./store')({ url: SB, key: SBK, db }); // отдельные записи в Supabase, аренда базы, ежедневные копии
+const save = () => store.save();
+let ready = false, closing = false;
 const api = (m, body) => fetch(`https://api.telegram.org/bot${BOT}/${m}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 
 /* ===== Уведомления: в приложение + в чат с ботом ===== */
+const tgq = []; let tgPause = 0;
+function tgSend(chat, text) { if (BOT && tgq.length < 5000) tgq.push({ chat, text, n: 0 }); }
+setInterval(async () => { // не больше ~16 сообщений в секунду; при лимите Telegram ждём и повторяем
+  if (!tgq.length || Date.now() < tgPause) return; const m = tgq.shift();
+  try { const r = await api('sendMessage', { chat_id: m.chat, text: m.text }); if (!r.ok && r.error_code === 429) { tgPause = Date.now() + ((r.parameters && r.parameters.retry_after) || 5) * 1000; if (m.n++ < 3) tgq.unshift(m); } } catch (e) { /* пропускаем */ }
+}, 60).unref();
 function notify(to, text, from) {
-  db.notes.push({ to, text, t: Date.now(), from }); db.notes = db.notes.slice(-500);
-  const targets = to === 'w' ? db.workers.filter(x => x !== from) : [to];
-  if (BOT) targets.filter(u => u.startsWith('tg')).forEach(u => api('sendMessage', { chat_id: u.slice(2), text: '🔔 ' + text }).catch(() => {}));
+  db.notes.push({ to, text, t: Date.now(), from });
+  let n = 0; for (let i = db.notes.length - 1; i >= 0; i--) if (db.notes[i].to === to && ++n > (to === 'w' ? 30 : 60)) { db.notes.splice(i, 1); break; } // у каждого получателя хранится ограниченное число уведомлений
+  (to === 'w' ? db.workers.filter(x => x !== from) : [to]).filter(u => u.startsWith('tg')).forEach(u => tgSend(u.slice(2), '🔔 ' + text));
 }
 
 /* ===== Проверка, что запрос пришёл из Telegram ===== */
@@ -107,7 +111,8 @@ const ord = id => db.orders.find(o => o.id === id);
 /* ===== Деньги: платежи, проводки, выплаты (суммы в целых рублях) ===== */
 const rid = () => crypto.randomBytes(8).toString('hex');
 const admins = (text, from) => ADMINS.forEach(a => notify(a, text, from));
-function ledger(e) { const k = [e.orderId, e.type, e.wid, e.ref].join('|'); if (!db.ledger.some(x => x.k === k)) db.ledger.push({ ...e, k, t: Date.now() }); }
+let lk = null;
+function ledger(e) { if (!lk) lk = new Set(db.ledger.map(x => x.k)); const k = [e.orderId, e.type, e.wid, e.ref].join('|'); if (!lk.has(k)) { lk.add(k); db.ledger.push({ ...e, k, t: Date.now() }); } }
 function credit(wid, o, gross, ref) { // начислить рабочему оплату (после комиссии), записать проводки
   const fee = Math.round(gross * (o.feePct || 0) / 100), net = gross - fee;
   db.revenue = (db.revenue || 0) + fee; db.bal[wid] = (db.bal[wid] || 0) + net; db.earn.push({ id: wid, amt: net, t: Date.now() });
@@ -117,7 +122,7 @@ function credit(wid, o, gross, ref) { // начислить рабочему о�
 const newPayment = p => { const x = { id: rid(), status: 'pending', t: Date.now(), ...p }; db.payments.push(x); return x; };
 function applyExt(o, w, p) { // продление вступает в силу
   delete w.ext; o.total += p.g;
-  if (o.status === 'done') { const net = credit(w.id, o, p.g, 'ext' + p.id); notify(w.id, `Продление «${o.short}» оплачено: +${net} ₽ зачислено`, o.owner); return; }
+  if (o.status === 'done') { if (w.test) return; const net = credit(w.id, o, p.g, 'ext' + p.id); notify(w.id, `Продление «${o.short}» оплачено: +${net} ₽ зачислено`, o.owner); return; }
   w.extra = (w.extra || 0) + p.h; w.extraPay = (w.extraPay || 0) + p.g;
   notify(w.id, `Продление «${o.short}» на ${p.h} ч подтверждено: +${p.g - Math.round(p.g * (o.feePct || 0) / 100)} ₽`, o.owner);
 }
@@ -141,43 +146,83 @@ function applyPayoutStatus(po, st) {
     notify(po.uid, `Выплата ${po.amount} ₽ не прошла, деньги вернулись на баланс`, 'system'); admins(`Выплата ${po.amount} ₽ не прошла`, 'system');
   }
 }
-const curFee = () => db.settings.fee ?? FEE_PERCENT, curMin = () => db.settings.min ?? MIN_WITHDRAW;
+const curMinRate = () => db.settings.minRate ?? MIN_RATE, curFee = () => db.settings.fee ?? FEE_PERCENT, curMin = () => db.settings.min ?? MIN_WITHDRAW;
 function settle(o, actor) { // закрыть заявку и начислить деньги исполнителям
   o.status = 'done'; o.doneAt = Date.now();
-  o.workers.forEach(w => { const net = credit(w.id, o, (o.pay || 0) + (w.extraPay || 0), 'main'); notify(w.id, `Оплата ${net} ₽ за «${o.short}» начислена`, actor); });
+  o.workers.forEach(w => {
+    if (w.test) { notify(w.id, `Тестовая смена «${o.short}» закрыта, оплата не начисляется`, actor); return; } // смена администратора — проверка, деньги не двигаются
+    const net = credit(w.id, o, (o.pay || 0) + (w.extraPay || 0), 'main'); notify(w.id, `Оплата ${net} ₽ за «${o.short}» начислена`, actor);
+  });
 }
-function cancelOrder(o, reason) { // отмена заявки администратором
+function cancelOrder(o, reason, by) { // отмена заявки: by='customer' — заказчиком, иначе администратором
   if (!o || o.status === 'done' || o.status === 'cancelled') return false;
-  const paid = db.payments.some(p => p.orderId === o.id && p.status === 'succeeded');
-  o.status = 'cancelled'; o.cancelAt = Date.now(); o.cancelReason = reason || '';
+  const mine = by === 'customer', paid = !o.test && db.payments.some(p => p.orderId === o.id && p.status === 'succeeded');
+  o.status = 'cancelled'; o.cancelAt = Date.now(); o.cancelReason = reason || ''; o.cancelBy = mine ? 'customer' : 'admin';
   db.payments.forEach(p => { if (p.orderId === o.id && p.status === 'pending') p.status = 'cancelled'; });
   if (paid) { o.refundDue = o.total || 0; ledger({ orderId: o.id, type: 'refund_due', ref: 'cancel', amount: o.refundDue }); }
-  notify(o.owner, `Заявка «${o.short}» отменена администратором${reason ? ': ' + reason : ''}${paid ? '. Возврат оплаты оформит администратор' : ''}`, 'admin');
-  o.workers.forEach(w => notify(w.id, `Заявка «${o.short}» отменена администратором`, 'admin'));
+  notify(o.owner, mine ? `Вы отменили заявку «${o.short}»${paid ? '. Возврат оплаты оформит администратор' : ''}` : `Заявка «${o.short}» отменена администратором${reason ? ': ' + reason : ''}${paid ? '. Возврат оплаты оформит администратор' : ''}`, mine ? 'system' : 'admin');
+  o.workers.forEach(w => notify(w.id, mine ? `Заказчик отменил заявку «${o.short}»` : `Заявка «${o.short}» отменена администратором`, mine ? o.owner : 'admin'));
+  if (mine && paid) admins(`Заказчик отменил оплаченную заявку «${o.short}»: нужен возврат ${o.refundDue} ₽`, o.owner);
   return true;
+}
+function removeWorker(o, wid, reason) { // администратор снимает исполнителя с заявки
+  if (!o || o.status === 'done' || o.status === 'cancelled') return false;
+  const i = o.workers.findIndex(w => w.id === wid); if (i < 0) return false;
+  const w = o.workers.splice(i, 1)[0];
+  db.payments.forEach(p => { if (p.orderId === o.id && p.wid === wid && p.status === 'pending') p.status = 'cancelled'; });
+  if (w.extraPay && !o.test) { o.total -= w.extraPay; o.refundDue = (o.refundDue || 0) + w.extraPay; ledger({ orderId: o.id, type: 'refund_due', wid, ref: 'remove', amount: w.extraPay }); } // оплаченное продление — к возврату
+  if (o.status === 'full' && o.workers.length < o.need) o.status = 'open';
+  notify(wid, `Администратор снял вас с заявки «${o.short}»${reason ? ': ' + reason : ''}`, 'admin');
+  notify(o.owner, `Исполнитель снят с заявки «${o.short}» администратором (${o.workers.length}/${o.need})${reason ? ': ' + reason : ''}`, 'admin');
+  return true;
+}
+async function autoTick() { // автозакрытие: смена закрывается сама через AUTO_MIN минут после завершения, если администратор одобрил автозакрытие
+  const now = Date.now(); let n = 0;
+  for (const o of db.orders) {
+    if (o.status === 'done' || o.status === 'cancelled' || o.dispute || !o.adminOk || !o.workers.length || !o.workers.every(w => w.finished)) continue;
+    if (now - Math.max(...o.workers.map(w => w.finished)) < AUTO_MIN * 60000) continue;
+    settle(o, 'system'); notify(o.owner, `Смена «${o.short}» закрыта автоматически: подтверждение не поступило в течение ${AUTO_MIN} мин`, 'system'); n++;
+  }
+  if (n) await save();
+}
+function housekeeping() { // чистка: данные не должны расти бесконечно
+  const now = Date.now(), cut = now - 120 * 864e5;
+  db.earn = db.earn.filter(e => e.t >= cut);
+  Object.keys(db.chat).forEach(u => { if (db.chat[u].length > 200) db.chat[u] = db.chat[u].slice(-200); });
+  if (db.notes.length > 20000) db.notes = db.notes.slice(-20000);
+  for (const k of Object.keys(lim)) { lim[k] = lim[k].filter(t => now - t < 120000); if (!lim[k].length) delete lim[k]; }
+  for (const k of Object.keys(hits)) { hits[k] = hits[k].filter(t => now - t < 60000); if (!hits[k].length) delete hits[k]; }
+  if (Object.keys(gcache).length > 3000) for (const k of Object.keys(gcache)) delete gcache[k];
 }
 const A = {
   role(u, b) { db.workers = db.workers.filter(x => x !== u); if (b.r === 'worker') db.workers.push(u); return { ok: true }; },
   async pay(u, b) {
-    const d = b.draft || {}, s = (k, n) => String(d[k] || '').trim().slice(0, n);
+    const d = b.draft || {}, s = (k, n) => String(d[k] || '').trim().slice(0, n), test = ADMINS.includes(u); // заявки администратора — тестовые: без оплаты, берёт только администратор
     const o = { id: newId(), owner: u, desc: s('desc', 2000), short: s('short', 100), city: s('city', 80), address: s('address', 200), phone: s('phone', 40), date: s('date', 10), time: s('time', 5), hours: Number(d.hours) || 0, rate: Number(d.rate) || 0, need: Math.min(4, Math.max(1, parseInt(d.need) || 1)), status: 'open', workers: [] };
-    if (!o.desc || !o.short || !o.city || !o.address || !o.phone || !/^\d{4}-\d{2}-\d{2}$/.test(o.date) || !/^\d{2}:\d{2}$/.test(o.time) || o.date < new Date(Date.now() - 864e5).toISOString().slice(0, 10) || !(o.rate > 0) || !(o.hours >= 2 && o.hours <= 24)) return { ok: false };
-    o.pay = Math.round(o.rate * o.hours); const fp = curFee(); o.fee = Math.round(o.pay * fp / 100); o.feePct = fp; o.net = o.pay - o.fee; o.total = o.pay * o.need; // заказчик платит полную сумму, рабочий получает net // оплата рабочему и итог заказчика считаются на сервере
+    if (test) o.test = true;
+    if (!o.desc || !o.short || !o.city || !o.address || !o.phone) return { ok: false, err: 'Заполните все поля' };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(o.date) || !/^\d{2}:\d{2}$/.test(o.time) || o.date < new Date(Date.now() - 864e5).toISOString().slice(0, 10)) return { ok: false, err: 'Укажите дату и время в будущем' };
+    if (!(o.hours >= 2 && o.hours <= 24)) return { ok: false, err: 'Оформление возможно минимально от двух часов (максимум 24)' };
+    if (!(o.rate >= curMinRate())) return { ok: false, err: `Минимальная ставка — ${curMinRate()} ₽ в час` };
+    if (!(o.rate <= MAX_RATE)) return { ok: false, err: `Максимальная ставка — ${MAX_RATE} ₽ в час` };
+    o.pay = Math.round(o.rate * o.hours); const fp = curFee(); o.fee = Math.round(o.pay * fp / 100); o.feePct = fp; o.net = o.pay - o.fee; o.total = o.pay * o.need; // заказчик платит полную сумму, рабочий получает net; всё считается на сервере
     const pl = Number(d.lat), pg = Number(d.lng), pinned = d.lat != null && d.lat !== '' && isFinite(pl) && isFinite(pg) && Math.abs(pl) <= 90 && Math.abs(pg) <= 180; // точка, подтверждённая заказчиком на карте
     const c0 = pinned ? await cityCenter(o.city) : null;
     if (pinned && c0 && km(pl, pg, c0.lat, c0.lng) > 200) return { ok: false, err: 'Метка на карте слишком далеко от указанного города. Проверьте место.' };
-    o.cid = String(d.cid || '').slice(0, 40); o.sig = [o.short, o.desc, o.city, o.address, o.phone, o.date, o.time, o.hours, o.rate, o.need].join('|');
+    o.cid = String(d.cid || '').slice(0, 40); o.sig = crypto.createHash('sha256').update([o.short, o.desc, o.city, o.address, o.phone, o.date, o.time, o.hours, o.rate, o.need].join('|')).digest('hex'); // отпечаток для защиты от дублей
     const dup = db.orders.find(x => x.owner === u && ((o.cid && x.cid === o.cid) || (Date.now() - x.id < 60000 && x.sig === o.sig))); // защита от дублей: двойное нажатие, повторный запрос
     if (dup) return { ok: true, id: dup.id, pid: dup.pid };
     o.id = newId(); // номер выдаётся уже после проверки на дубли
-    if (PAY_ON) { o.status = 'awaiting_payment'; const p = newPayment({ kind: 'order', orderId: o.id, amount: o.total }); o.pid = p.id; } // заявка станет видна рабочим после оплаты
+    if (PAY_ON && !test) { o.status = 'awaiting_payment'; const p = newPayment({ kind: 'order', orderId: o.id, amount: o.total }); o.pid = p.id; } // заявка станет видна рабочим после оплаты
     o.cityKey = norm(o.city); db.orders.push(o); // сначала сохраняем заявку, потом определяем координаты
     if (pinned) { o.lat = pl; o.lng = pg; o.geo = 'pin'; if (c0 && c0.city) o.cityKey = norm(c0.city); }
     else { const g = await locate(o); if (g) { o.lat = g.lat; o.lng = g.lng; o.geo = g.geo; if (g.cityCanon) o.cityKey = norm(g.cityCanon); } }
+    if (test) return { ok: true, id: o.id, test: true }; // тестовая заявка: никого не оповещаем, оплаты нет
     if (PAY_ON) return { ok: true, id: o.id, pid: o.pid };
     notify('w', `Новая заявка: ${o.short} — вы получите ${o.net} ₽ за ${o.hours} ч`, u); return { ok: true, id: o.id }; // без платёжной системы — публикуется сразу (заглушка)
   },
   async geo(u, b) { // подсказка для карты: где, по мнению сервера, находится адрес
+    if (limited(u, 'geo', 8)) return { ok: false, err: 'Слишком много запросов. Подождите минуту.' };
     const city = String(b.city || '').slice(0, 80), address = String(b.address || '').slice(0, 200);
     if (!city || !address) return { ok: false };
     const g = await locate({ city, address }); return g ? { ok: true, lat: g.lat, lng: g.lng, geo: g.geo } : { ok: false };
@@ -187,11 +232,18 @@ const A = {
     if (!o || o.owner !== u || o.status === 'done' || o.status === 'cancelled' || !isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return { ok: false, err: 'Не удалось сохранить место' };
     o.lat = lat; o.lng = lng; o.geo = 'pin'; return { ok: true };
   },
-  take(u, b) {
+  cancel_own(u, b) { // заказчик отменяет заявку, пока она открыта и никто не начал работу
     const o = ord(b.id);
+    if (!o || o.owner !== u || !['open', 'full', 'awaiting_payment'].includes(o.status) || o.workers.some(w => w.started)) return { ok: false, err: 'Заявку уже нельзя отменить' }; // пока никто не начал смену
+    return { ok: cancelOrder(o, String(b.reason || '').slice(0, 200), 'customer') };
+  },
+  take(u, b) {
+    const o = ord(b.id), adm = ADMINS.includes(u);
     if (!o || o.status !== 'open' || o.workers.length >= o.need || o.workers.some(w => w.id === u)) return { ok: false };
+    if (o.owner === u && !adm) return { ok: false, err: 'Нельзя взять собственную заявку.' };
+    if (o.test && !adm) return { ok: false, err: 'Эта заявка недоступна.' };
     if (db.orders.some(x => x.status !== 'done' && x.status !== 'cancelled' && x.workers.some(w => w.id === u && !w.finished))) return { ok: false, err: 'У вас уже есть активная заявка. Завершите её, чтобы взять новую.' }; // одна активная заявка за раз
-    o.workers.push({ id: u }); notify(o.owner, `Заявку «${o.short}» взял рабочий: ${o.workers.length}/${o.need}`, u);
+    o.workers.push(adm ? { id: u, test: true } : { id: u }); // смена администратора — проверка: деньги не начисляются notify(o.owner, `Заявку «${o.short}» взял рабочий: ${o.workers.length}/${o.need}`, u);
     if (o.workers.length >= o.need) { o.status = 'full'; notify(o.owner, `Все места в заявке «${o.short}» заняты`, u); }
     return { ok: true };
   },
@@ -227,10 +279,11 @@ const A = {
     const h = w.ext.h, g = Math.round(o.rate * h);
     if (!b.ok) { const p = w.ext.pid && db.payments.find(x => x.id === w.ext.pid); if (p && p.status === 'pending') p.status = 'cancelled'; delete w.ext; notify(w.id, `Заказчик отклонил продление «${o.short}»`, u); return { ok: true }; }
     if (w.ext.pid) return { ok: true, pid: w.ext.pid };
-    if (PAY_ON) { const p = newPayment({ kind: 'ext', orderId: o.id, wid: w.id, amount: g, h, g }); w.ext.pid = p.id; return { ok: true, pid: p.id }; } // вступит в силу после оплаты
+    if (PAY_ON && !o.test) { const p = newPayment({ kind: 'ext', orderId: o.id, wid: w.id, amount: g, h, g }); w.ext.pid = p.id; return { ok: true, pid: p.id }; } // вступит в силу после оплаты
     applyExt(o, w, { id: rid(), h, g }); return { ok: true }; // без платёжной системы — сразу (заглушка)
   },
   async loc(u, b) { // местоположение рабочего: координаты или город вручную
+    if (limited(u, 'geo', 8)) return { ok: false, err: 'Слишком много запросов. Подождите минуту.' };
     let lat = Number(b.lat), lng = Number(b.lng), city = '';
     if (b.city) { const q = String(b.city).slice(0, 80), g = (await geoCity(q)) || (await geocode(q)); if (!g) return { ok: false, err: 'Город не найден. Проверьте название.' }; lat = g.lat; lng = g.lng; city = g.city || String(b.city); }
     else { if (!isFinite(lat) || !isFinite(lng)) return { ok: false, err: 'Не удалось получить координаты' }; city = await reverse(lat, lng); }
@@ -303,42 +356,63 @@ const A = {
   seen(u) { db.seen[u] = Date.now(); return { ok: true }; },
   send(u, b, isA, name) {
     const x = String(b.x || '').trim().slice(0, 2000); if (!x) return { ok: false };
+    if (!isA && limited(u, 'chat', 8)) return { ok: false, err: 'Слишком часто. Подождите минуту.' };
     const tid = isA && b.tid ? b.tid : u, c = db.chat[tid] = db.chat[tid] || [];
-    c.push({ f: isA ? 'a' : 'u', x, t: Date.now() });
+    c.push({ f: isA ? 'a' : 'u', x, t: Date.now() }); if (c.length > 200) c.splice(0, c.length - 200);
     if (isA) notify(tid, 'Ответ поддержки: ' + x, u);
     else {
       db.names[u] = name || u;
       if (c.length === 1) c.push({ f: 'a', x: 'Спасибо за обращение! Администратор ответит вам здесь.', t: Date.now(), bot: true });
-      ADMINS.forEach(a => notify(a, `💬 Поддержка от ${db.names[u]}: ${x}`, u)); // админу в бот и в админ-панель
+      if (!limited('admins', 'sup:' + u, 1, 60000)) ADMINS.forEach(a => notify(a, `💬 Поддержка от ${db.names[u]}: ${x}`, u)); // админу в бот и в админ-панель, не чаще раза в минуту от одного человека
     }
     return { ok: true };
   }
 };
 
 let adminPanel = null;
-try { adminPanel = require('./admin')({ db, save, notify, A, settle, cancelOrder, BOT, fee: FEE_PERCENT, min: MIN_WITHDRAW, supabase: !!SB, payOn: PAY_ON, admins: ADMINS.length, isAdmin: u => ADMINS.includes(u) }); }
+try { adminPanel = require('./admin')({ db, save, notify, A, settle, cancelOrder, removeWorker, BOT, fee: FEE_PERCENT, min: MIN_WITHDRAW, minRate: MIN_RATE, autoMin: AUTO_MIN, storeMode: () => store.mode(), supabase: !!SB, payOn: PAY_ON, admins: ADMINS.length, isAdmin: u => ADMINS.includes(u) }); }
 catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; console.warn('admin.js не найден: админ-панель отключена'); }
 
 /* ===== Что видит конкретный пользователь ===== */
+function viewOrder(o, u, isA) { // другим людям — только то, что им нужно (без телефона, описания, ставки и комиссии)
+  if (isA || o.owner === u) { const { sig, cid, ...r } = o; return r; }
+  const w = o.workers.find(x => x.id === u);
+  const base = { id: o.id, short: o.short, city: o.city, cityKey: o.cityKey, address: o.address, date: o.date, time: o.time, hours: o.hours, need: o.need, status: o.status, net: o.net, lat: o.lat, lng: o.lng, geo: o.geo, invited: (o.invited || []).includes(u) ? [u] : [] };
+  base.workers = o.workers.map(x => x.id === u ? { id: x.id, started: x.started, finished: x.finished, extra: x.extra, test: x.test, ext: x.ext ? { h: x.ext.h } : undefined } : { started: x.started, finished: x.finished });
+  if (!w) return base;
+  const g = (o.pay || 0) + (w.extraPay || 0), pct = o.feePct || 0, ext = {};
+  for (let h = 0.5; h <= 12; h += 0.5) { const gg = Math.round(o.rate * h); ext[h] = gg - Math.round(gg * pct / 100); } // сколько рабочий получит за продление
+  return { ...base, desc: o.desc, phone: o.phone, dispute: !!o.dispute, cancelReason: o.cancelReason, mynet: w.test ? 0 : g - Math.round(g * pct / 100), extNet: ext };
+}
 function view(u, isA) {
   const has = o => o.owner === u || o.workers.some(w => w.id === u);
   return {
-    orders: db.orders.filter(o => o.status === 'open' || has(o)).map(o => has(o) ? o : { ...o, desc: '', phone: '' }),
+    orders: db.orders.filter(o => has(o) || (o.status === 'open' && (!o.test || isA))).map(o => viewOrder(o, u, isA)),
     bal: { [u]: db.bal[u] || 0 }, loc: db.locs[u] || null, favs: db.favs[u] || [], earn: db.earn.filter(e => e.id === u),
     notes: db.notes.filter(n => n.to === u || n.to === 'w').slice(-100), seen: { [u]: db.seen[u] || 0 },
-    chat: isA ? db.chat : { [u]: db.chat[u] || [] }, names: isA ? db.names : namesFor(u), revenue: isA ? (db.revenue || 0) : 0, pay: { on: PAY_ON, min: curMin(), fee: curFee(), bot: BOT_USER },
+    chat: isA ? Object.fromEntries(Object.entries(db.chat).map(([k, v]) => [k, v.slice(-30)])) : { [u]: (db.chat[u] || []).slice(-100) },
+    names: isA ? db.names : namesFor(u), revenue: isA ? (db.revenue || 0) : 0, pay: { on: PAY_ON, min: curMin(), fee: curFee(), bot: BOT_USER, minRate: curMinRate(), autoMin: AUTO_MIN },
     payout: db.payout[u] ? { phone: db.payout[u].phone.slice(0, 2) + '•••••' + db.payout[u].phone.slice(-4), bankId: db.payout[u].bankId } : null,
     payouts: isA ? db.payouts.filter(p => p.status === 'requested' || p.status === 'processing') : db.payouts.filter(p => p.uid === u).slice(-10)
   };
 }
 
-const server = http.createServer((req, res) => {
-  const json = (c, o) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
-  if (adminPanel && req.url.startsWith('/admin')) return adminPanel(req, res).catch(e => { console.error('admin:', e.message); try { json(500, { ok: false }); } catch (x) {} });
-  if (req.method === 'GET' && ['/', '/index.html'].includes(req.url.split('?')[0])) {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(path.join(__dirname, 'index.html')));
-  }
-  if (req.method === 'GET' && req.url === '/health') return json(200, { ok: true, bot: !!BOT, webapp: !!WEBAPP, adminPanel: !!adminPanel, supabase: !!SB, admins: ADMINS.length, payments: PAY_ON, dev: DEV });
+const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }, files = {};
+const hsts = req => req.headers['x-forwarded-proto'] === 'https' ? { 'strict-transport-security': 'max-age=15552000' } : {};
+function sendFile(req, res, name, type, extra = {}) { // страница читается один раз, отдаётся сжатой и с проверкой «не изменилась ли»
+  let f = files[name]; if (!f) { const raw = fs.readFileSync(path.join(__dirname, name)); f = files[name] = { raw, gz: zlib.gzipSync(raw), etag: '"' + crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16) + '"' }; }
+  const h = { 'content-type': type, etag: f.etag, 'cache-control': 'no-cache', ...SEC, ...extra };
+  if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, h); return res.end(); }
+  const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || ''); if (gz) h['content-encoding'] = 'gzip'; h.vary = 'accept-encoding';
+  res.writeHead(200, h); res.end(gz ? f.gz : f.raw);
+}
+
+function route(req, res) {
+  const json = (c, o) => { res.writeHead(c, { 'content-type': 'application/json', 'cache-control': 'no-store', ...SEC }); res.end(JSON.stringify(o)); }, url = req.url.split('?')[0];
+  if (req.method === 'GET' && url === '/health') return json(200, { ok: true, ready, adminPanel: !!adminPanel });
+  if (adminPanel && req.url.startsWith('/admin')) { if (!ready && req.url.startsWith('/admin/api')) return json(503, { ok: false, why: 'starting' }); return adminPanel(req, res).catch(e => { console.error('admin:', e.message); try { json(500, { ok: false }); } catch (x) { /* ответ уже отправлен */ } }); }
+  if (req.method === 'GET' && ['/', '/index.html'].includes(url)) return sendFile(req, res, 'index.html', 'text/html; charset=utf-8', { 'content-security-policy': "object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org", ...hsts(req) });
+  if (!ready) return json(503, { ok: false, why: 'starting' }); // копия сервера ещё запускается или останавливается
   if (req.method === 'POST' && req.url === '/api/provider/webhook') { // вебхук провайдера (без авторизации Telegram, но с проверкой подписи)
     if (!PAY_ON) return json(404, { ok: false });
     let raw = ''; req.on('data', c => { raw += c; if (raw.length > 1e5) req.destroy(); });
@@ -369,13 +443,31 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/api/act') {
     let body = ''; req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
     return req.on('end', async () => {
-      try { const b = JSON.parse(body), f = A[b.a]; if (!f) return json(400, { ok: false }); db.names[me.uid] = me.name || db.names[me.uid]; const r = await f(me.uid, b, isA, me.name); await save(); json(200, r); }
+      try { const b = JSON.parse(body), f = Object.prototype.hasOwnProperty.call(A, b.a) ? A[b.a] : null; if (!f) return json(400, { ok: false }); db.names[me.uid] = me.name || db.names[me.uid]; const r = await f(me.uid, b, isA, me.name); await save(); json(200, r); }
       catch (e) { console.error('act:', e.message); json(400, { ok: false }); }
     });
   }
   json(404, { ok: false });
-});
-init().then(() => { server.listen(PORT, () => console.log('Сервер запущен на порту ' + PORT, '| админов:', ADMINS.length, '| Supabase:', !!SB, '| оплата:', PAY_ON)); regeocode().catch(e => console.error('regeocode:', e.message)); }).catch(e => { console.error(e.message); process.exit(1); });
+}
+const server = http.createServer((req, res) => { try { route(req, res); } catch (e) { console.error('route:', e); try { if (!res.headersSent) res.writeHead(500); res.end(); } catch (x) { /* соединение закрыто */ } } }); // одна ошибка не должна останавливать сервер
+server.listen(PORT, () => console.log('Сервер запущен на порту ' + PORT));
+async function boot() {
+  await store.detect(); await store.acquire(); await store.load(); // ждём, пока старая копия отпустит базу, и читаем данные
+  housekeeping(); await save(); ready = true; // сразу записываем перенесённые данные и дневную копию
+  console.log('Готово. Хранилище:', store.mode(), '| админов:', ADMINS.length, '| оплата:', PAY_ON, '| мин. ставка:', MIN_RATE);
+  setInterval(() => autoTick().catch(e => console.error('autoTick:', e.message)), Number(process.env.AUTO_TICK_MS || 30000));
+  setInterval(housekeeping, 36e5);
+  regeocode().catch(e => console.error('regeocode:', e.message));
+}
+boot().catch(e => { console.error('Запуск не удался:', e.message); process.exit(1); });
+async function shutdown(sig) { // при остановке: перестаём принимать запросы, дописываем данные, отпускаем базу
+  if (closing) return; closing = true; ready = false; console.log(sig + ': сохраняем данные и выходим');
+  try { server.close(); await Promise.race([save().then(() => store.release()), new Promise(r => setTimeout(r, 8000))]); } catch (e) { console.error('shutdown:', e.message); }
+  process.exit(0);
+}
+['SIGTERM', 'SIGINT'].forEach(sg => process.on(sg, () => shutdown(sg)));
+process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
+process.on('uncaughtException', e => { console.error('uncaughtException:', e); shutdown('uncaughtException'); });
 
 /* ===== Бот: на /start присылает кнопку открытия приложения ===== */
 async function poll(off = 0) {

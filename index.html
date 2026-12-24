@@ -104,6 +104,7 @@ async function sync() {
   try {
     const r = await fetch('/api/db', { headers: H() });
     if (r.status === 401 || r.status === 403) { const j = await r.json().catch(() => ({})); NETERR = AUTHMSG[j.why] || AUTHMSG.bad_hash; return; }
+    if (r.status === 503) { NETERR = 'Сервис обновляется. Подождите несколько секунд: всё продолжится автоматически.'; return; }
     if (!r.ok) { NETERR = 'Сервер ответил ошибкой ' + r.status + '. Проверьте, что адрес приложения в настройках бота ведёт на ваш сервер (Render), а не на GitHub Pages.'; return; }
     const j = await r.json(); DB = j.db; isAdmin = j.admin; NETERR = '';
   } catch (e) { NETERR = 'Нет связи с сервером. На бесплатном Render он может «просыпаться» около минуты: подождите и откройте приложение снова.'; }
@@ -168,6 +169,8 @@ const cCard = o => `<div class="card ocard tap" onclick="go('c-order',${o.id})">
 const msgs = (d, tid) => (d.chat[tid] || []).map(m => `<div class="m ${(isAdmin ? m.f === 'a' : m.f === 'u') ? 'me' : ''}">${esc(m.x)}<div class="hint" style="opacity:.7;font-size:11px">${hm(m.t)}</div></div>`).join('') || '<p class="hint" style="text-align:center;margin-top:30px">Напишите нам — администратор ответит здесь</p>';
 
 const netOf = o => o.net ?? o.pay;
+const MINRATE = () => ((load().pay || {}).minRate) || 450;
+const canCancel = o => ['open', 'full', 'awaiting_payment'].includes(o.status) && !o.workers.some(w => w.started);
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const when = o => { if (!o || !o.date) return ''; const [, m, d2] = o.date.split('-').map(Number); return `${d2} ${MONTHS[m - 1] || ''}${o.time ? ', ' + o.time : ''}`; };
 const todayStr = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
@@ -182,7 +185,7 @@ const ago = t => { const m = Math.floor((Date.now() - t) / 6e4); return m < 1 ? 
 const ico = o => /груз|склад|перен|короб|разгруз/i.test((o.short || '') + ' ' + (o.desc || '')) ? '📦' : /убор|клин|мойк|мыть/i.test((o.short || '') + ' ' + (o.desc || '')) ? '🧹' : '🧰';
 const avatar = () => U?.photo_url ? `<img src="${esc(U.photo_url)}" alt="">` : esc((name[0] || '?').toUpperCase());
 const invFirst = (a, b) => (b.invited || []).includes(uid) - (a.invited || []).includes(uid);
-const myNet = o => { const w = mine(o) || {}, g = (o.pay || 0) + (w.extraPay || 0); return g - Math.round(g * (o.feePct || 0) / 100); };
+const myNet = o => { if (o.mynet != null) return o.mynet; const w = mine(o) || {}, g = (o.pay || 0) + (w.extraPay || 0); return g - Math.round(g * (o.feePct || 0) / 100); };
 const buckets = (e, days, n) => { const now = Date.now(), span = days * 864e5, step = span / n, out = Array.from({ length: n }, (_, i) => ({ v: 0, t: now - span + i * step, step })); e.forEach(x => { const i = Math.floor((x.t - (now - span)) / step); if (i >= 0 && i < n) out[i].v += x.amt; }); return out; };
 const spark = (v, c) => { if (v.length < 2) v = [0, ...v, 0]; const mx = Math.max(...v, 1), w = 110, h = 44, p = v.map((y, i) => [(i / (v.length - 1) * w).toFixed(1), (h - 5 - y / mx * (h - 10)).toFixed(1)]); return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="${p.map(q => q.join(',')).join(' ')}"/><circle cx="${w}" cy="${p[p.length - 1][1]}" r="3.5" fill="${c}"/></svg>`; };
 const seg = (cls, labels) => `<div class="seg ${cls}">${[[1, labels[0]], [7, labels[1]], [30, labels[2]]].map(([k, l]) => `<button class="${per === k ? 'on' : ''}" onclick="per=${k};render()">${l}</button>`).join('')}</div>`;
@@ -192,7 +195,7 @@ const shiftCard = o => { const w = mine(o) || {}, st = o.status === 'cancelled' 
 const payoutsBlock = d => (d.payouts || []).length ? '<h3>Заявки на выплату</h3>' + d.payouts.map(p => `<div class="card"><div class="row"><b>${esc((d.names || {})[p.uid] || p.uid)}</b><b>${esc(p.amount)} ₽</b></div><div class="hint">${p.status === 'processing' ? 'в обработке у провайдера' : 'ждёт подтверждения'}</div>${p.status === 'requested' ? `<button class="btn gr" onclick="payoutDo('payout_release','${p.id}')">Выплатить</button><button class="btn sec" onclick="payoutDo('payout_reject','${p.id}')">Отклонить</button>` : `<button class="btn sec" onclick="payoutDo('payout_check','${p.id}')">Проверить статус</button>`}</div>`).join('') : '';
 const nm = (d, id) => (d.names || {})[id] || 'Рабочий';
 const xg = (o, h) => Math.round(o.rate * h);
-const xn = (o, h) => xg(o, h) - Math.round(xg(o, h) * (o.feePct ?? 0) / 100);
+const xn = (o, h) => (o.extNet || {})[h] ?? (xg(o, h) - Math.round(xg(o, h) * (o.feePct ?? 0) / 100)); // исполнитель видит только свою сумму
 const dist = (a, b, c, e) => { const r = x => x * Math.PI / 180, h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(e - b) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
 const near = (o, l) => (l.key && o.cityKey === l.key) || (o.lat != null && l.lat != null && dist(o.lat, o.lng, l.lat, l.lng) <= 40); // тот же город или не дальше 40 км
 const cityOrders = d => d.loc ? d.orders.filter(o => o.status === 'open' && !mine(o) && ((!o.cityKey && o.lat == null) || near(o, d.loc))) : [];
@@ -249,11 +252,11 @@ const P = {
     else if (w.finished) ctl = `<p class="hint" style="text-align:center">Ждём подтверждения заказчика…</p>`;
     else if (w.started) ctl = timer(w.started) + extCard(o, w) + `<button class="btn gr" onclick="finish(${o.id})">Закончил</button>`;
     else ctl = `<button class="btn gr" onclick="start(${o.id})">Начать смену</button><div class="note">Начать смену можно, когда вы встретитесь с человеком, который вас встречает.</div>`;
-    return bk('home') + `<h2>Твоя смена</h2><div class="bubble"><b>${esc(o.short)}</b>\n\n${esc(o.desc)}\n\n📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}\n📞 Встречающий: ${esc(o.phone)}\n📅 ${esc(when(o))}\n💰 ${esc(nrate(o))} ₽/ч × ${esc(o.hours)} ч = ${esc(netOf(o))} ₽</div>${copyBtns(o)}${ctl}${disputeBtn(o)}`;
+    return bk('home') + `<h2>Твоя смена</h2>${w.test ? '<div class="note">🧪 Тестовая смена: оплата не начисляется</div>' : ''}<div class="bubble"><b>${esc(o.short)}</b>\n\n${esc(o.desc)}\n\n📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}\n📞 Встречающий: ${esc(o.phone)}\n📅 ${esc(when(o))}\n💰 ${esc(nrate(o))} ₽/ч × ${esc(o.hours)} ч = ${esc(netOf(o))} ₽</div>${copyBtns(o)}${ctl}${disputeBtn(o)}`;
   },
   'c-form'() {
     const f = (k, l, ta, ty) => `<label>${l}</label>${ta ? `<textarea rows="4" id="${k}">${esc(draft[k])}</textarea>` : `<input id="${k}" ${ty ? `type="${ty}"` : ''} ${ty === 'date' ? `min="${todayStr()}"` : ''} value="${esc(draft[k])}">`}`;
-    return bk('home') + `<h2 style="margin-bottom:12px">Новая заявка</h2>${f('desc', 'Описание заявки', 1)}${f('short', 'Краткое описание')}${f('city', 'Город')}${f('address', 'Адрес')}${f('phone', 'Номер встречающего')}${f('date', 'Дата (на какое число нужна услуга)', 0, 'date')}${f('time', 'Время (на какое время нужна услуга)', 0, 'time')}${f('hours', 'Время работы, часов (от 2 до 24)')}${f('rate', 'Ставка за 1 час на 1 человека, ₽ (оформление минимально от двух часов)')}${f('need', 'Сколько людей нужно (1–4)')}
+    return bk('home') + `<h2 style="margin-bottom:12px">Новая заявка</h2>${f('desc', 'Описание заявки', 1)}${f('short', 'Краткое описание')}${f('city', 'Город')}${f('address', 'Адрес')}${f('phone', 'Номер встречающего')}${f('date', 'Дата (на какое число нужна услуга)', 0, 'date')}${f('time', 'Время (на какое время нужна услуга)', 0, 'time')}${f('hours', 'Время работы, часов (от 2 до 24)')}${f('rate', `Ставка за 1 час на 1 человека, ₽ (минимум ${MINRATE()} ₽; оформление минимально от двух часов)`)}${f('need', 'Сколько людей нужно (1–4)')}
       <button class="btn" onclick="check()">Проверка заявки</button>`;
   },
   'c-check'(d) {
@@ -263,13 +266,13 @@ const P = {
       <div class="bubble"><b>${esc(draft.short)}</b>\n\n${esc(draft.desc)}\n\n📍 ${esc(draft.city)}, ${esc(draft.address)}\n📞 ${esc(draft.phone)}\n📅 ${esc(when(draft))}\n⏱ ${esc(draft.hours)} ч · 👥 ${esc(draft.need)} чел.</div>
       <div class="card"><b>Состав заказа</b><div class="row" style="margin-top:8px"><span class="hint">${esc(draft.hours)} ч × ${esc(draft.rate)} ₽ × ${esc(draft.need)} чел.</span><span>${fmt(total)} ₽</span></div><div class="row"><span class="hint">В том числе комиссия платформы (${fee}%)</span><span>${fmt(feeT)} ₽</span></div><div class="row" style="margin-top:8px"><b>К оплате</b><b>${fmt(total)} ₽</b></div></div>`;
     if (!checked) return pre + `<button class="btn" onclick="checked=true;render()">Проверил</button><button class="btn sec" onclick="go('c-form')">Изменить</button>`;
-    return pre + (pc.on ? payHow : '') + `<button class="btn" onclick="pay()">${pc.on ? 'Перейти к оплате →' : 'Оплатить ' + fmt(total) + ' ₽'}</button>` +
-      (pc.on ? '<div class="lock">🔒 Безопасная оплата</div>' : '<div class="note" style="text-align:center">Оплата пока в режиме заглушки: деньги не списываются</div>') + `<button class="btn sec" onclick="go('c-form')">Изменить</button>`;
+    return pre + (isAdmin ? '<div class="note" style="text-align:center">🧪 Тестовая заявка администратора: оплата не требуется, взять её может только администратор.</div>' : pc.on ? payHow : '') + `<button class="btn" onclick="pay()">${isAdmin ? 'Создать тестовую заявку' : pc.on ? 'Перейти к оплате →' : 'Оплатить ' + fmt(total) + ' ₽'}</button>` +
+      (isAdmin ? '' : pc.on ? '<div class="lock">🔒 Безопасная оплата</div>' : '<div class="note" style="text-align:center">Оплата пока в режиме заглушки: деньги не списываются</div>') + `<button class="btn sec" onclick="go('c-form')">Изменить</button>`;
   },
   'c-order'(d) {
     const o = d.orders.find(x => x.id === v.id); if (!o) return bk('list');
     const st = o.workers.map(w => w.started).filter(Boolean), all = o.workers.length && o.workers.every(w => w.finished);
-    return `${bk('list')}<h2>${esc(o.short)}</h2><div class="hint" style="margin-bottom:12px">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint" style="margin-bottom:8px">${o.date ? '📅 ' + esc(when(o)) + ' · ' : ''}🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч</div>${copyBtns(o)}${fin(o) ? '' : `<button class="btn sec" style="margin:0 0 12px" onclick="fixPin(${o.id})">📍 Уточнить место на карте</button>`}
+    return `${bk('list')}<h2>${esc(o.short)}${o.test ? ' 🧪' : ''}</h2><div class="hint" style="margin-bottom:12px">📍 ${esc(o.city ? o.city + ', ' : '')}${esc(o.address)}</div><div class="hint" style="margin-bottom:8px">${o.date ? '📅 ' + esc(when(o)) + ' · ' : ''}🕒 ${esc(o.hours)} ч · ${esc(o.rate)} ₽/ч</div>${copyBtns(o)}${fin(o) ? '' : `<button class="btn sec" style="margin:0 0 12px" onclick="fixPin(${o.id})">📍 Уточнить место на карте</button>`}${canCancel(o) ? `<button class="btn" style="margin:0 0 12px;background:#fee;color:#ef4444" onclick="cancelMine(${o.id})">Отменить заявку</button>` : ''}
       <div class="hero ac"><div class="sub">Набрано людей</div><div class="big">${o.workers.length}/${o.need}</div><div class="sub">${stat(o)}</div></div>
       <div class="card row"><span>Сумма заявки</span><b>${esc(o.total)} ₽</b></div>
       ${o.status === 'awaiting_payment' ? `<div class="card"><b>Ожидает оплаты</b><div class="hint">Рабочие увидят заявку после оплаты</div><button class="btn" onclick="startCheckout('${o.pid}')">Оплатить ${esc(o.total)} ₽</button></div>` : ''}
@@ -277,7 +280,7 @@ const P = {
       ${o.workers.map(w => `<div class="card"><div class="row"><b>${esc(nm(d, w.id))}</b><span class="row" style="gap:8px"><span class="pill ${w.finished ? 'gr' : 'ac'}">${w.finished ? 'закончил' : w.started ? 'на смене' : 'ждёт начала'}</span><button class="chip" onclick="fav('${w.id}')">${(d.favs || []).includes(w.id) ? '★' : '☆'}</button></span></div>
         ${w.extra ? `<div class="hint">Продлено на +${w.extra} ч</div>` : ''}
         ${w.ext ? `<div style="margin-top:8px"><b>Просит продлить на ${w.ext.h} ч</b><div class="hint">Доплата: ${xg(o, w.ext.h)} ₽</div>${w.ext.pid ? `<button class="btn gr" onclick="startCheckout('${w.ext.pid}')">Оплатить доплату ${xg(o, w.ext.h)} ₽</button>` : `<button class="btn gr" onclick="extAns('${w.id}',${o.id},true)">Подтвердить и доплатить ${xg(o, w.ext.h)} ₽</button>`}<button class="btn sec" onclick="extAns('${w.id}',${o.id},false)">Отклонить</button></div>` : ''}</div>`).join('')}
-      ${all && !fin(o) ? `<button class="btn gr" onclick="confirmEnd(${o.id})">Подтвердить конец смены</button>` : ''}
+      ${all && !fin(o) ? `<button class="btn gr" onclick="confirmEnd(${o.id})">Подтвердить конец смены</button><div class="note" style="text-align:center">Подтвердите смену. Если вы этого не сделаете, а администратор одобрил автозакрытие, смена закроется сама через ${(load().pay || {}).autoMin || 15} мин после завершения.</div>` : ''}
       ${disputeBtn(o)}
       ${o.status === 'done' ? `<button class="btn" onclick="repeatOrder(${o.id})">🔁 Создать такую же</button>` : ''}`;
   },
@@ -460,7 +463,7 @@ function check() {
   if (!draft.date || !draft.time) return alert('Укажите дату и время, на которые нужна услуга');
   if (!(new Date(draft.date + 'T' + draft.time) > new Date())) return alert('Дата и время должны быть в будущем');
   if (!(h >= 2 && h <= 24)) return alert('Оформление возможно минимально от двух часов (максимум 24)');
-  if (!(r > 0)) return alert('Укажите ставку за час');
+  if (!(r >= MINRATE())) return alert('Минимальная ставка — ' + MINRATE() + ' ₽ в час');
   draft.hours = h; draft.rate = r; checked = false; toPin(); // сначала подтверждаем место на карте
 }
 let paying = false;
@@ -489,6 +492,11 @@ async function checkPay() {
 async function saveDetails() { const j = await act('payout_details', { phone: $('#ph').value, bankId: $('#bnk').value }); alert(j.ok ? 'Реквизиты сохранены' : (j.err || 'Проверьте данные')); }
 async function withdraw() { const j = await act('withdraw'); alert(j.ok ? 'Заявка на вывод создана' : (j.err || 'Не удалось создать заявку')); }
 const payoutDo = async (a, id) => { const j = await act(a, { id }); if (!j.ok) alert(j.err || 'Не удалось'); };
+async function cancelMine(id) {
+  const ok = tg?.showConfirm ? await new Promise(r => tg.showConfirm('Отменить заявку? Исполнители, которые её взяли, получат уведомление.', r)) : confirm('Отменить заявку?');
+  if (!ok) return;
+  const j = await act('cancel_own', { id }); toast(j.ok ? 'Заявка отменена' : (j.err || 'Не удалось отменить')); if (j.ok) go('list');
+}
 function setSort(k) { sortBy = k; if (k === 'near' && !load().loc) detect(); else render(); }
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('show'); clearTimeout(window._tt); window._tt = setTimeout(() => e.classList.remove('show'), 2500); }
 async function copy(t) {
@@ -534,13 +542,14 @@ const fav = w => act('fav', { w });
 const invite = async (w, id) => { const j = await act('invite', { w, id }); invW = null; alert(j.ok ? 'Приглашение отправлено' : 'Не удалось отправить'); render(); };
 async function send(tid) {
   const i = $('#ci'), x = i.value.trim(); if (!x) return; i.value = '';
-  await call('send', { tid, x }); await sync();
+  const j = await call('send', { tid, x }); if (!j.ok && j.err) toast(j.err); await sync();
   $('#msgs').innerHTML = msgs(load(), tid); window.scrollTo(0, document.body.scrollHeight);
 }
 
 /* ===== Реальное время (опрос сервера) ===== */
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => e.textContent = clock(Date.now() - e.dataset.t)), 1000);
 const tick = async () => {
+  if (document.hidden) return; // свёрнутое приложение сервер не опрашивает
   if (v.p === 'c-form' || v.p === 'w-pay' || v.p === 'c-pin') return;
   await sync();
   if (v.p === 'map') { const d = load(); markers(d); const l = $('#maplist'); if (l) l.innerHTML = mapList(d); $('#nav').innerHTML = navHtml(d); toasts(d); return; }
@@ -548,6 +557,7 @@ const tick = async () => {
   else render();
 };
 setInterval(tick, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 render(); sync().then(() => {
   const dl = Number(new URLSearchParams(location.search).get('o')); // переход по ссылке на заявку
   if (dl && !role) { role = 'worker'; localStorage.setItem('role_' + uid, role); }
